@@ -24,6 +24,7 @@ double ScanContextIndex::similarity(const Eigen::MatrixXd& a,
                                     const Eigen::MatrixXd& b) const {
   const int ns = params_.n_sectors;
   double best_dist = 1e9;
+  bool any = false;  // 是否存在至少一对参与环（环支撑完全不相交时为 false）
   for (int shift = 0; shift < ns; ++shift) {
     double dist = 0.0;
     int contrib = 0;  // 双方都非空的环数（按参与环归一化，防稀疏上下文虚高）
@@ -36,8 +37,12 @@ double ScanContextIndex::similarity(const Eigen::MatrixXd& a,
       dist += 1.0 - dot / (na * nb);  // 环距离 ∈ [0,2]
       contrib++;
     }
-    if (contrib > 0) best_dist = std::min(best_dist, dist / contrib);
+    if (contrib > 0) {
+      best_dist = std::min(best_dist, dist / contrib);
+      any = true;
+    }
   }
+  if (!any) return 0.0;  // 无相似性证据 → 0（值域契约 similarity ∈ [−1,1]，禁止 −1e9 越界）
   return 1.0 - best_dist;  // 相似度：相同 → 1.0
 }
 

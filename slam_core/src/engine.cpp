@@ -65,12 +65,13 @@ bool Engine::loadConfig(const std::string& yaml_path) {
     return m;
   };
 
-  // 修正：make 返回 unique_ptr<Module>，需显式向下转型为具体模块类型
-  //（简报原写法 odom_.reset(make(...)) 无法编译：unique_ptr<Base> 不能隐式转 unique_ptr<Derived>）
-  odom_.reset(static_cast<OdometryModule*>(make("odometry").release()));
-  reloc_.reset(static_cast<RelocalizationModule*>(make("relocalization").release()));
-  backend_.reset(static_cast<BackendModule*>(make("backend").release()));
-  map_.reset(static_cast<GlobalMapModule*>(make("global_map").release()));
+  // 修正：make 返回 unique_ptr<Module>，需显式向下转型为具体模块类型。
+  // 用 dynamic_cast：配置类型错配时（如 odometry: dummy_map）返回 nullptr，
+  // 由下方 !odom_ || ... 检查兜底为干净失败（故障隔离主题），而非 static_cast 的 UB。
+  odom_.reset(dynamic_cast<OdometryModule*>(make("odometry").release()));
+  reloc_.reset(dynamic_cast<RelocalizationModule*>(make("relocalization").release()));
+  backend_.reset(dynamic_cast<BackendModule*>(make("backend").release()));
+  map_.reset(dynamic_cast<GlobalMapModule*>(make("global_map").release()));
   if (!odom_ || !reloc_ || !backend_ || !map_) return false;
 
   odom_->setLmrCallback([this](const LMR& l) { onLmr(l); });

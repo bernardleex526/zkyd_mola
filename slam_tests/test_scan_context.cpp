@@ -6,8 +6,9 @@ using namespace zkyd;
 
 namespace {
 // 合成"场景"点云：5 环 × 16 方位角的星形；cell_id 决定每环删除哪些方位角
-// （(k+cell_id)%3==0 的删除）→ 不同 cell_id 支撑集不同 → 相似度 ≈ 0.48，
-// 同 cell_id → 1.0（保证场景可分；匹配阈值取 0.85）
+// （(k+cell_id)%3==0 的删除）→ 不同 cell_id 支撑集不同 → 相似度实测 ≈0.858，
+// 同 cell_id → 1.0（测试阈值取 0.7；不同 cell 的 0.858 > 0.7 不做匹配判据，
+// 场景分离依赖 min_ts_gap，见 test_reloc_scancontext）
 PointCloud makeSceneCloud(double ts, int cell_id) {
   PointCloud c;
   c.timestamp = ts;
