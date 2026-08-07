@@ -82,8 +82,11 @@ void GtsamBackend::addConstraint(const RelativeConstraint& c) {
   const int kt = keyOf(c.ts_to);
   // 死推算增量初始化：新 key 以 kf ⊕ delta 起步。
   // 原因：全 identity 初值下，若相邻测量完全相同（如匀速圆周），
-  // BetweenFactor 在 identity 处 J2 = -J1，各内部 key 梯度精确抵消为零，
-  // GTSAM 的 GN/LM/Dogleg 均无法起步（实测停在 cost 49.9，真解 0.0015）。
+  // BetweenFactor 在 identity 处 J2 = -J1 且各残差 r_i 相等，
+  // 内部 key 的梯度 (-J1^T r_i - J2^T r_{i-1}) 精确抵消为零；
+  // 端点仅 key 40 有非零梯度（来自因子 39→40），但其步长被回环
+  // info-100 的 Hessian 块（H_40,40 ≈ 101I，实测单步仅 ~1.6cm）与
+  // LM 阻尼压制，链条无法内传，GN/LM/Dogleg 均停滞（实测 cost 49.9，真解 0.0015）。
   if (ktNew) {
     if (c.type == ConstraintType::PRIOR) {
       impl_->initial.update(kt, toGtsamPose(c.delta));

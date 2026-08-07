@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "slam_core/gtsam_backend.hpp"
+#include <algorithm>
 #include <cmath>
 
 using namespace zkyd;
@@ -75,5 +76,15 @@ TEST(GtsamBackend, LoopClosureCorrectsDrift) {
   // "末帧回到起点" = |X40 - X0|（求解框架内），回环后 < 10cm。
   Eigen::Vector3d err = last.t - optimized.poses.front().t;
   EXPECT_LT(err.norm(), 0.1);  // 回环后末帧回到起点误差 < 10cm
+  // 死推算初始化防护：X1 必须离原点。
+  // identity 初值停滞时（零梯度退化）X1 = 0，优化后仍 ≈0，此断言 FAIL；
+  // 死推算下 X1 ≈ 1.57m（第一段弦长），优化后仍 ≈1.5m，此断言 PASS。
+  // 注：poses 按时间戳升序（key 0 = ts 0 排最前），poses[1] 即 key 1。
+  EXPECT_GT(optimized.poses[1].t.norm(), 1.0);
+  // 排序行为直接断言（防止 sort 被误删后测试仍通过）
+  EXPECT_TRUE(std::is_sorted(optimized.poses.begin(), optimized.poses.end(),
+                             [](const Pose3D& a, const Pose3D& b) {
+                               return a.timestamp < b.timestamp;
+                             }));
   EXPECT_EQ(backend.keyCount(), size_t(Circle::N + 1));
 }
