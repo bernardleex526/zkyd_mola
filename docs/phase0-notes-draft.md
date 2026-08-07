@@ -106,21 +106,22 @@ mola-cli <config.yaml>     # 注意：3.1.0 用位置参数传 yaml，没有 --c
 ### 4.3 方案 A：自己的 livox bag（失败，数据格式不兼容）
 
 - bag：`/mnt/d/slam/data/bag_ros2/bag_ros2/mid360s_office_loop_01_0.db3`（sqlite3，1.08GB，266s，55900 条）：`/livox/lidar`（livox_ros_driver2/msg/CustomMsg ×2662）、`/livox/imu`（sensor_msgs/msg/Imu ×53238）。**无 PointCloud2 话题**。
-- `Rosbag2Dataset` 的 `mapTopic2Class` 只认 Imu/Image/CompressedImage/PointCloud2/LaserScan/NavSatFix/GPSFix；CustomMsg 无映射。显式 `sensors: [{topic: /livox/lidar, type: CObservationPointCloud}]` 后按 PointCloud2 线格式反序列化 CustomMsg 数据失败，逐条报错（`Fast CDR exception deserializing message of type sensor_msgs::msg::dds_::PointCloud2_`），90s 运行无崩溃、无 SLAM 输出。另因 bag 无 /tf，`lookupSensorPose` 持续告警（非致命）。
+- `Rosbag2Dataset` 的 `mapTopic2Class` 只认 Imu/Image/CompressedImage/PointCloud2/LaserScan/NavSatFix/GPSFix；CustomMsg 无映射。显式 `sensors: [{topic: /livox/lidar, type: CObservationPointCloud}]` 后按 PointCloud2 线格式反序列化 CustomMsg 数据失败，逐条报错（`Fast CDR exception deserializing message of type sensor_msgs::msg::dds_::PointCloud2_`），90s 运行无崩溃、无 SLAM 输出。另因 bag 无 /tf，`lookupSensorPose` 持续告警（非致命）。配置文件：`task2/planA_bag.yaml`。
+- 有意偏差：**跳过简报的 `cp bag 到 ~/bags` 步骤，直接读 `/mnt/d` 原路径**（省 1GB 复制；`ros2 bag info` 与 mola-cli 直读均验证可行，仅 9p 挂载下大文件读取稍慢）。
 - 结论：**数据不兼容而非 MOLA 故障**；若要用该 bag 需先转成 PointCloud2（livox_ros_driver2 消息类型本环境也未安装）。
 
 ### 4.4 方案 A 变体（成功）：Rosbag2Dataset + 官方 rslidar mcap
 
 - 数据：`mola_test_datasets`（GitHub MOLAorg/mola_test_datasets，develop 分支，codeload tarball 153MB）`datasets/rslidar_warehouse/rslidar_fragment.mcap`：`/rslidar_points`（PointCloud2 ×23，2.2s）。
 - 前置：环境无 mcap 存储插件（`ros2 bag info -s` 只有 sqlite3）→ 无 sudo 安装：`apt-get download ros-humble-rosbag2-storage-mcap ros-humble-mcap-vendor` + `dpkg -x` 到 `~/aptroot/`，并 `export AMENT_PREFIX_PATH=~/aptroot/opt/ros/humble:$AMENT_PREFIX_PATH`。
-- 运行：自动话题映射日志 `- ADDED /rslidar_points (sensor_msgs/msg/PointCloud2): as CObservationPointCloud`，23 条回放完成，`End of dataset reached` 后空转等 Ctrl-C，无崩溃。
+- 运行：自动话题映射日志 `- ADDED /rslidar_points (sensor_msgs/msg/PointCloud2): as CObservationPointCloud`，23 条回放完成，`End of dataset reached` 后空转等 Ctrl-C，无崩溃。配置文件：`task2/planA_success_mcap.yaml`（headless，自动话题映射）。
 
 ### 4.5 方案 B（成功）：RawlogDataset + KITTI rawlog
 
 - KITTI 官网 `data_odometry_velodyne/00.zip` 已改邮箱门控（download.php 表单 POST 拿不到直链，旧 S3 地址 404）→ 改用官方 mola_test_datasets 的 `datasets/kitti/kitti_00_extract.rawlog`（KITTI odometry 00 前若干帧：lidar + 双目 + 真值位姿，6.7MB）。
-- 配置关键参数：`execution_rate: 150`（Hz）、`time_warp_scale: 1.0`、`start_paused: false`；启动日志：`Instantiating module 'dataset_input' of type 'mola::RawlogDataset'` → `Entering main MOLA application loop` → 传感器 `lidar/image_0/image_1/ground_truth` 回放（`Dropping observation ... no consumer attached` 警告）→ `End of dataset reached! Nothing else to publish (CTRL+C to quit)`。
+- 配置关键参数（配置文件 `task2/planB_kitti_rawlog.yaml`）：`execution_rate: 150`（Hz）、`time_warp_scale: 1.0`、`start_paused: false`；启动日志：`Instantiating module 'dataset_input' of type 'mola::RawlogDataset'` → `Entering main MOLA application loop` → 传感器 `lidar/image_0/image_1/ground_truth` 回放（`Dropping observation ... no consumer attached` 警告）→ `End of dataset reached! Nothing else to publish (CTRL+C to quit)`。
 - 资源占用（ps 采样，31GB/20 核 WSL）：RSS 稳定 ~124MB（0.3%），CPU 回放瞬间 ~8% 后空转 1.7%。方案 A livox 跑 90s 日志 10.9MB（反序列化错误刷屏）。
-- 输出物：**无文件输出**（纯回放 demo；`RawlogDataset::initialize_rds` 未调用基类、忽略通用 `export_to_rawlog` 参数），产物为终端日志。
+- 输出物：**无文件输出**（纯回放 demo；`RawlogDataset::initialize_rds` 未调用基类、忽略通用 `export_to_rawlog` 参数，产物为终端日志。源码查证：`mola_input_rawlog/src/RawlogDataset.cpp` 的 `initialize_rds()` 为完整重载实现，未调用 `RawDataSourceBase::initialize_rds()`，故基类的 export 逻辑不生效）。
 
 ### 4.6 其他报错与处理
 
@@ -137,4 +138,53 @@ mola-cli <config.yaml>     # 注意：3.1.0 用位置参数传 yaml，没有 --c
 
 - 若要跑完整 SLAM（非仅回放），需在工作区补入 mola_lidar_odometry、mola_state_estimation、mola_sm_loop_closure 等独立仓库（官方文档列出的完整构建集）并重建；此属后续任务范围。
 - livox bag 若要用，建议用 livox_ros_driver2 转 PointCloud2 后录制（或写转换节点）；mola_input_rosbag2 不支持 CustomMsg。
+
+## 5. Task 3：核心源码精读（2026-08-07）
+
+> 源码位置：`~/mola_ws/src/mola/`（主仓库）、`~/mola_ws/src/mp2p_icp/`、`~/mola_ws/src/mola_common/`。四组发现见 5.1–5.4。
+
+### 5.1 LMR 数据表示：3.1.0 已无 LMR 概念（重要架构变化）
+
+- 全仓库 grep `LMR`（含 docs/）**0 命中**——2.x 的 LMR（Local Map Representation）已被**关键帧 + 中央地图**架构取代。
+- 替代物：`mola_kernel/include/mola_kernel/interfaces/SharedKeyframeMap.h`——前端（LIO/VIO）向中央地图后端插入关键帧的 **sink 接口**（mixin），经 `findService<SharedKeyframeMap>()` 发现：
+  - `KeyframeInsertRequest` 字段：`timestamp`（mrpt::Clock::time_point）、`source_frame_id`（前端名，如 "odom_lidar"）、`pose_in_source`（CPose3DPDFGaussian，车辆位姿在里程计源系下）、`observations`（mrpt::obs::CSensoryFrame，含点云/图像/IMU）、`quality`（[0,1]）。
+  - 约定：后端按**相对运动**链式连接同源关键帧（反映前端局部精度），绝对位姿仅用于锚定各源首帧；请求协方差仅供参考，噪声由后端自配；实现要求线程安全。
+  - 实现（注释提到的 `mola_mapper_3d`）在**独立仓库，本工作区未构建**。
+- 点云存储/下采样：`mola_metric_maps` 的 `HashedVoxelPointCloud`——稀疏哈希**体素地图**，"插入时体素级抽稀"，每体素 SSO 数组最多 32 点（SSO_MAX_POINTS_PER_VOXEL）；**参数名 `voxel_size`**（float，MRPT LOADABLEOPTS）。`KeyframePointCloudMap` 重组参数另有 `merge_decimate_voxel`、`edge_overlap`、`extent_factor`、`core_fraction`、`island_merge_fraction` 等。
+- 坐标系约定：传感器位姿 `fixed_sensor_pose: "x y z yaw_deg pitch_deg roll_deg"`（度）；车辆/基准系 `base_link_frame_id`；全局系 `reference_frame: map`（BridgeROS2）；前端自带里程计局部系与全局系分离。
+- 时间戳：`mrpt::Clock`（epoch 秒 double）；`Rosbag2Dataset` 默认取消息 header stamp，`use_bag_recv_time_as_timestamp: true` 时改用 bag 接收时间（`mrpt::Clock::fromDouble(1e-9*ns)`，Rosbag2Dataset.cpp:432/504/533）。
+
+### 5.2 模块接口与装配机制
+
+- **基类**：`mola_kernel/include/mola_kernel/interfaces/ExecutableBase.h`——继承 `mrpt::system::COutputLogger` + `mrpt::rtti::CObject`（RTTI）+ enable_shared_from_this；纯虚接口 `initialize(const Yaml&)` / `spinOnce()`；`launchOrderPriority()`（默认 50，决定初始化顺序）、`onQuit()`（退出前保存钩子）、`onParameterUpdate()` + `exposeParameters()/changeParameters()`（运行时参数，v1.4+）。
+- **注册/工厂**：`MOLA_REGISTER_MODULE(cls)` = `mrpt::rtti::registerClass(CLASS_ID(cls))`（各模块 .cpp 顶部，如 Rosbag2Dataset.cpp:116）；`ExecutableBase::Factory(type)` 按 YAML `type` 字符串实例化（MolaLauncherApp.cpp:218）；动态库经 `scanAndLoadLibraries()` 扫描 `MOLA_MODULES_LIB_PATH`（--list-modules 可见）。
+- **YAML→模块**：`mola-cli`（mola_launcher/apps/mola-cli.cpp）逐文件 `mola::load_yaml_file()`（mola_yaml，支持 include/命令/`${ENV|default}` 变量替换），所有文件 `modules` 段**合并**为同一系统；每条 module = {name, type, execution_rate, params}。
+- **线程模型**：每模块一个 `executor_thread`：先 `initialize(params)`，再按 `CRateTimer(execution_rate)` 循环 `spinOnce()`（MolaLauncherApp.cpp:412-465）；`enforce_initialize_one_at_a_time` 可串行化初始化；退出用 `threads_must_end_` / `requestedShutdown()` 协作 + join，`onQuit()` 在全部线程结束后调用。
+- **模块接线（关键）——进程内直连，不走 ROS 话题**：
+  - 数据流：`RawDataSourceBase` 持有 `RawDataConsumer*` 列表，`sendObservationsToFrontEnds()` 直接调用 `consumer->onNewObservation(obs)`（shared_ptr 零拷贝；RawDataSourceBase.cpp:124）；无 consumer 时每标签每 10s 警告一次（Task 2 日志即此）。
+  - 订阅声明：前端 `raw_data_source: [moduleName...]`（按 YAML `name:` 匹配，FrontEndBase::initialize 解析）。
+  - 服务发现：`nameServer_` + `findService<Interface>()`（按 C++ 接口类型 dynamic_pointer_cast，如 SharedKeyframeMap/NavStateFilter）。
+  - 可视化：`VizInterface::register_metric()/push_metric()` + `MetricChannel`（线程安全，仅时间序列指标）。
+
+### 5.3 后端：本构建集无 GTSAM、无因子图（重要架构发现）
+
+- 全树 grep `BetweenFactor`/`noiseModel`/`gtsam`/`g2o`/`pose_graph`：**0 命中**（仅 imgui 3rdparty 假阳性与接口注释文字提及 "factor"）；`package.xml` 亦无 gtsam 依赖。
+- 因子图/图优化后端在**独立仓库 `mola_state_estimation`**（官方文档完整构建集含它，本工作区未构建）；`SharedKeyframeMap` 注释描述的"后端按自配噪声建相对位姿因子"即指该仓库，本工作区仅有接口层。
+- 本工作区实际可用的"后端/优化"能力：`mola_metric_maps`（地图） + **mp2p_icp**（配准：Matcher_Point2Plane/Point2Line 等 + Solver_GaussNewton/Horn/OLAE）。
+- **结论**：Phase 1 若只做"里程计级"SLAM 可基于 mp2p_icp + 地图模块自研；要做含回环/图优化的完整 SLAM，必须补 mola_state_estimation（及其 gtsam 依赖）等仓库——建议提前评估依赖与构建时间。
+
+### 5.4 消息协议（mola_msgs）：仅 6 个 srv、**0 个 msg**
+
+`~/mola_ws/src/mola/mola_msgs/` 只有 `srv/` 目录（无 msg/）——模块间**无自定义消息**（进程内直连）；srv 全部供 `mola_bridge_ros2` 外部控制用：
+
+| srv | Request | Response | Phase 1 需要性 |
+|---|---|---|---|
+| MapLoad | string map_path（无扩展名） | bool success + string error_message | 可能要（加载已有图） |
+| MapSave | string map_path | bool success + string error_message | 可能要（保存地图） |
+| MolaRuntimeParamGet | （无） | string parameters（YAML 多行） | 调试用，可选 |
+| MolaRuntimeParamSet | string parameters（YAML 多行） | bool success + string error_message | 调试用，可选 |
+| RelocalizeFromStateEstimator | （无） | bool accepted | 大概率不需要 |
+| RelocalizeNearPose | geometry_msgs/PoseWithCovarianceStamped pose | bool accepted | 大概率不需要 |
+
+- 对 ROS 的外部接口走**标准消息**：BridgeROS2 订阅 PointCloud2/LaserScan/Imu/NavSatFix/GPSFix/Odometry/PoseWithCovarianceStamped（BridgeROS2.cpp:2352-2387），发布 MOLA 位姿/地图。
 
