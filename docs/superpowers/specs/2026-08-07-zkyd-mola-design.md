@@ -95,11 +95,13 @@ struct LMR {               // Local Map Representation —— 模块间统一交
   std::string frame_id;
 };
 
-// 模块间传递的"约束"（后端输入）
+// 模块间传递的"约束"（后端输入；因子图后端按键时间戳查帧）
+enum class ConstraintType { ODOM = 0, LOOP = 1, PRIOR = 2 };
 struct RelativeConstraint {  // 里程计因子 / 回环因子的统一载体
-  Pose3D from, to;           // 两帧位姿
+  ConstraintType type;       // ODOM / LOOP / PRIOR
+  double ts_from, ts_to;     // 两端关键帧时间戳（后端按键查帧）
+  Pose3D delta;              // 实测相对位姿（from → to）
   Eigen::Matrix6d info;      // 信息矩阵（不确定性，适配器负责提供）
-  int type;                  // ODOM / LOOP / PRIOR ...
 };
 ```
 
@@ -120,12 +122,15 @@ class OdometryModule : public Module {           // 前端：传感器→位姿+
 };
 
 class RelocalizationModule : public Module {     // 重定位/回环：查询→约束
-  virtual void updateGlobalMap(const PointCloud&) = 0;
-  virtual void query(const LMR&, std::vector<RelativeConstraint>& out) = 0;
+  virtual void feedLMR(const LMR&) = 0;          // 维护历史帧数据库
+  virtual void query(const LMR&) = 0;            // 触发式查询，发现回环经回调发射
+  virtual void updateGlobalMap(const PointCloud&) {}  // 地图式重定位（Phase 2）
+  // 约束输出经回调注册：onConstraint(std::function<void(const RelativeConstraint&)>)
 };
 
 class BackendModule : public Module {            // 后端：约束→全局位姿
   virtual void addConstraint(const RelativeConstraint&) = 0;
+  virtual void optimize() = 0;                   // 引擎触发（批量约束后 / 停止时）
   virtual void setCallback(std::function<void(const Trajectory&)>) = 0;
 };
 
@@ -139,6 +144,8 @@ class GlobalMapModule : public Module {          // 全局一致地图维护
 - **注册与装配**：YAML 声明"用哪个前端、哪个后端、哪个重定位模块" → 引擎实例化并接线
 - **时间戳驱动调度**：每个模块独立队列，按时间戳消费；传感器乱序 / 丢帧策略明确（按时间戳排序，超阈值丢弃）
 - **回调式输出**：模块不直接调用彼此，通过注册回调松耦合 —— 换后端 = 改 YAML 一行
+
+> 接口细化说明（2026-08-07 实现计划阶段定稿）：模块输出全部统一为回调式；重定位模块改为事件驱动查询（`feedLMR` 维护历史帧库 + `query` 触发式检索，发现回环经回调发射约束）；后端增加显式 `optimize()` 触发点（引擎在批量约束后 / 停止时调用）；约束用"两端时间戳 + 相对位姿 delta"表示，因子图后端按键时间戳查帧建图。
 
 ### YAML 装配示例（成功标准的体现）
 
