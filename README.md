@@ -15,10 +15,12 @@ ctest --test-dir build --output-on-failure
 
 > 说明：依赖已装时可跳过 apt（Phase 1 全程未使用 sudo 安装）。
 > GTSAM 4.2.0 的 CMake target 为裸名 `gtsam`（非 `GTSAM::gtsam`）。
+> googletest 经 FetchContent 从 GitHub 下载（约 3MB），首次 configure 需网络；
+> 本环境走代理（http_proxy=127.0.0.1:7890），新环境网络受限时 configure 可能失败。
 
 ## 目录结构
 
-- `slam_core/` 核心库（纯 C++17，零 ROS 依赖）：datatypes / modules / engine / backends / algo
+- `slam_core/` 核心库（纯 C++17，零 ROS 依赖）：datatypes / modules / engine / backends / algo（概念分组；实际为扁平 `include/slam_core/*.hpp` + `src/*.cpp`）
 - `slam_tests/` 单元测试与合成数据端到端测试（20 个：2 smoke + 4 datatypes + 3 modules + 1 gtsam + 4 scancontext + 2 reloc + 3 engine + 1 e2e）
 - `config/` YAML 装配示例（`demo_synthetic.yaml`）
 - `docs/` 架构规格、实现计划、MOLA 解剖笔记
@@ -39,4 +41,4 @@ ctest --test-dir build -R E2E --output-on-failure
 ## 已知限制（Phase 1）
 
 - 回环约束相对位姿为身份近似（ScanContext 只做粗检索），精配准留待 Phase 2（Open3D ICP）
-- 引擎按帧批量排序；实时性与传感器桥接由 Phase 2 ROS 层保证
+- 引擎按到达序同步处理（非实时）；实时性与传感器桥接由 Phase 2 ROS 层保证
