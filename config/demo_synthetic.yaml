@@ -1,0 +1,24 @@
+engine:
+  odometry: dummy_odom
+  relocalization: scancontext_reloc
+  backend: gtsam_backend
+  global_map: dummy_map
+
+modules:
+  dummy_odom:
+    path: square
+    side: 10.0
+    dt: 0.1
+    steps_per_side: 25
+    n_loop_frames: 20
+    odom_noise_std: 0.08
+    seed: 42
+  scancontext_reloc:
+    n_rings: 20
+    n_sectors: 60
+    max_radius: 50.0
+    score_threshold: 0.90
+    min_ts_gap: 5.0
+    min_query_interval: 2.0
+  gtsam_backend:
+    optimize_every_n: 10

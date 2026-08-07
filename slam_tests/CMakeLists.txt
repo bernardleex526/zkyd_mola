@@ -12,7 +12,10 @@ add_executable(slam_core_tests
   test_gtsam_backend.cpp
   test_scan_context.cpp
   test_reloc_scancontext.cpp
+  test_engine.cpp
 )
 target_link_libraries(slam_core_tests PRIVATE slam_core GTest::gtest_main)
+target_compile_definitions(slam_core_tests PRIVATE
+  ZKYD_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../")
 include(GoogleTest)
 gtest_discover_tests(slam_core_tests)
