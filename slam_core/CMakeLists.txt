@@ -1,0 +1,9 @@
+find_package(Eigen3 3.3 REQUIRED NO_MODULE)
+find_package(yaml-cpp REQUIRED)
+find_package(GTSAM REQUIRED)
+
+add_library(slam_core STATIC
+  src/version.cpp
+)
+target_include_directories(slam_core PUBLIC include)
+target_link_libraries(slam_core PUBLIC Eigen3::Eigen yaml-cpp gtsam)
