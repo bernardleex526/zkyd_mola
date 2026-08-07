@@ -1131,14 +1131,17 @@ git commit -m "feat: GTSAM 因子图后端（里程计/回环因子+首帧先验
 using namespace zkyd;
 
 namespace {
-// 星形合成点云：5 环 × 16 方位角；variant 改变 z 高度（不同"场景"）
-PointCloud makeStarCloud(double ts, int variant) {
+// 合成"场景"点云：5 环 × 16 方位角的星形；cell_id 决定每环删除哪些方位角
+// （(k+cell_id)%3==0 的删除）→ 不同 cell_id 支撑集不同 → 相似度 ≈ 0.48，
+// 同 cell_id → 1.0（保证场景可分；匹配阈值取 0.85）
+PointCloud makeSceneCloud(double ts, int cell_id) {
   PointCloud c;
   c.timestamp = ts;
   for (int ring = 0; ring < 5; ++ring) {
-    const double r = 1.0 + ring * 1.5;
-    const double z = 0.5 + ring * 0.4 + 0.1 * variant;
+    const double r = 2.0 + ring * 4.0;
+    const double z = 0.5 + ring * 0.4;
     for (int k = 0; k < 16; ++k) {
+      if ((k + cell_id) % 3 == 0) continue;
       const double az = 2.0 * M_PI * k / 16.0;
       c.points.push_back({float(r * std::cos(az)), float(r * std::sin(az)), float(z), 0.f});
     }
@@ -1163,8 +1166,8 @@ TEST(ScanContext, SamePlaceHighScore) {
   p.score_threshold = 0.7;
   p.min_ts_gap = 5.0;
   index.configure(p);
-  index.add(0.0, makeStarCloud(0.0, 0));
-  auto cand = index.query(100.0, makeStarCloud(100.0, 0));
+  index.add(0.0, makeSceneCloud(0.0, 0));
+  auto cand = index.query(100.0, makeSceneCloud(100.0, 0));
   ASSERT_TRUE(cand.has_value());
   EXPECT_DOUBLE_EQ(cand->ts, 0.0);
   EXPECT_GT(cand->score, 0.9);
@@ -1176,7 +1179,7 @@ TEST(ScanContext, DifferentPlaceLowScore) {
   p.score_threshold = 0.7;
   p.min_ts_gap = 5.0;
   index.configure(p);
-  index.add(0.0, makeStarCloud(0.0, 0));
+  index.add(0.0, makeSceneCloud(0.0, 0));
   auto cand = index.query(100.0, makeWallCloud(100.0));
   EXPECT_FALSE(cand.has_value());  // 分数低于阈值 → 无候选
 }
@@ -1187,10 +1190,10 @@ TEST(ScanContext, RejectsTemporallyRecent) {
   p.score_threshold = 0.7;
   p.min_ts_gap = 5.0;
   index.configure(p);
-  index.add(0.0, makeStarCloud(0.0, 0));
-  index.add(1.0, makeStarCloud(1.0, 0));
-  EXPECT_FALSE(index.query(2.0, makeStarCloud(2.0, 0)).has_value());
-  EXPECT_TRUE(index.query(10.0, makeStarCloud(10.0, 0)).has_value());
+  index.add(0.0, makeSceneCloud(0.0, 0));
+  index.add(1.0, makeSceneCloud(1.0, 0));
+  EXPECT_FALSE(index.query(2.0, makeSceneCloud(2.0, 0)).has_value());
+  EXPECT_TRUE(index.query(10.0, makeSceneCloud(10.0, 0)).has_value());
 }
 
 TEST(ScanContext, RotationInvariant) {
@@ -1199,9 +1202,9 @@ TEST(ScanContext, RotationInvariant) {
   p.score_threshold = 0.7;
   p.min_ts_gap = 5.0;
   index.configure(p);
-  index.add(0.0, makeStarCloud(0.0, 0));
+  index.add(0.0, makeSceneCloud(0.0, 0));
   // 旋转 30° 后同样场景 → 列移位对齐，相似度仍高
-  PointCloud rotated = makeStarCloud(100.0, 0);
+  PointCloud rotated = makeSceneCloud(100.0, 0);
   const double rot = M_PI / 6.0;
   for (auto& pt : rotated.points) {
     const float x = pt.x, y = pt.y;
@@ -1379,13 +1382,14 @@ git commit -m "feat: ScanContext 回环粗检索（环键相似度+时间间隔�
 using namespace zkyd;
 
 namespace {
-PointCloud makeStarCloud(double ts, int variant) {
+PointCloud makeSceneCloud(double ts, int cell_id) {
   PointCloud c;
   c.timestamp = ts;
   for (int ring = 0; ring < 5; ++ring) {
-    const double r = 1.0 + ring * 1.5;
-    const double z = 0.5 + ring * 0.4 + 0.1 * variant;
+    const double r = 2.0 + ring * 4.0;
+    const double z = 0.5 + ring * 0.4;
     for (int k = 0; k < 16; ++k) {
+      if ((k + cell_id) % 3 == 0) continue;  // cell 不同 → 支撑集不同 → 相似度低
       const double az = 2.0 * M_PI * k / 16.0;
       c.points.push_back({float(r * std::cos(az)), float(r * std::sin(az)), float(z), 0.f});
     }
@@ -1414,15 +1418,15 @@ TEST(ScanContextReloc, EmitsLoopConstraintOnRevisit) {
   std::vector<RelativeConstraint> got;
   reloc.setConstraintCallback([&](const RelativeConstraint& c) { got.push_back(c); });
 
-  reloc.feedLMR(makeLMR(0.0, makeStarCloud(0.0, 0), Eigen::Vector3d::Zero()));
-  // 不同场景帧（variant 不同 → 分数低）
-  reloc.feedLMR(makeLMR(1.0, makeStarCloud(1.0, 1), Eigen::Vector3d(1, 0, 0)));
-  reloc.query(makeLMR(1.0, makeStarCloud(1.0, 1), Eigen::Vector3d(1, 0, 0)));
+  reloc.feedLMR(makeLMR(0.0, makeSceneCloud(0.0, 0), Eigen::Vector3d::Zero()));
+  // 不同场景帧（cell_id 不同 → 相似度 ≈0.48 < 0.7）
+  reloc.feedLMR(makeLMR(1.0, makeSceneCloud(1.0, 1), Eigen::Vector3d(1, 0, 0)));
+  reloc.query(makeLMR(1.0, makeSceneCloud(1.0, 1), Eigen::Vector3d(1, 0, 0)));
   EXPECT_TRUE(got.empty());
 
-  // 重访帧 0（同 variant、时间间隔 ≥ min_ts_gap）
-  reloc.feedLMR(makeLMR(10.0, makeStarCloud(10.0, 0), Eigen::Vector3d(2, 0, 0)));
-  reloc.query(makeLMR(10.0, makeStarCloud(10.0, 0), Eigen::Vector3d(2, 0, 0)));
+  // 重访帧 0（同 cell_id、时间间隔 ≥ min_ts_gap）
+  reloc.feedLMR(makeLMR(10.0, makeSceneCloud(10.0, 0), Eigen::Vector3d(2, 0, 0)));
+  reloc.query(makeLMR(10.0, makeSceneCloud(10.0, 0), Eigen::Vector3d(2, 0, 0)));
 
   ASSERT_EQ(got.size(), 1u);
   EXPECT_EQ(got[0].type, ConstraintType::LOOP);
@@ -1443,9 +1447,9 @@ TEST(ScanContextReloc, RespectsQueryInterval) {
 
   int n = 0;
   reloc.setConstraintCallback([&](const RelativeConstraint&) { n++; });
-  reloc.feedLMR(makeLMR(0.0, makeStarCloud(0.0, 0), Eigen::Vector3d::Zero()));
-  reloc.query(makeLMR(2.0, makeStarCloud(2.0, 0), Eigen::Vector3d(1, 0, 0)));
-  reloc.query(makeLMR(4.0, makeStarCloud(4.0, 0), Eigen::Vector3d(1, 0, 0)));
+  reloc.feedLMR(makeLMR(0.0, makeSceneCloud(0.0, 0), Eigen::Vector3d::Zero()));
+  reloc.query(makeLMR(2.0, makeSceneCloud(2.0, 0), Eigen::Vector3d(1, 0, 0)));
+  reloc.query(makeLMR(4.0, makeSceneCloud(4.0, 0), Eigen::Vector3d(1, 0, 0)));
   EXPECT_EQ(n, 0);  // 2.0-0.0=2 < 10，4.0-2.0=2 < 10 → 均被抑制
 }
 ```
@@ -1877,17 +1881,19 @@ void DummyOdom::start() {
 
 void DummyOdom::stop() {}
 
-// 位置网格相关"场景"：网格单元不同 → z 偏移不同 → ScanContext 不同
+// 位置网格相关"场景"：网格单元不同 → 保留的方位角子集不同 → ScanContext 不同
+// （同单元重访 → 完全相同点云 → 相似度 1.0；不同单元 → ≈0.48）
 PointCloud DummyOdom::makeCloud(const Pose3D& pose) const {
   const int ix = int(std::llround(pose.t.x() / 5.0));
   const int iy = int(std::llround(pose.t.y() / 5.0));
-  const double shift = 0.1 * ((ix + iy) % 7);
+  const int cell_id = ix + iy;
   PointCloud c;
   c.timestamp = pose.timestamp;
   for (int ring = 0; ring < 5; ++ring) {
-    const double r = 1.0 + ring * 1.5;
-    const double z = 0.5 + ring * 0.4 + shift;
+    const double r = 2.0 + ring * 4.0;
+    const double z = 0.5 + ring * 0.4;
     for (int k = 0; k < 16; ++k) {
+      if ((k + cell_id) % 3 == 0) continue;
       const double az = 2.0 * M_PI * k / 16.0;
       c.points.push_back({float(r * std::cos(az)), float(r * std::sin(az)), float(z), 0.f});
     }
@@ -2212,7 +2218,7 @@ modules:
     n_rings: 20
     n_sectors: 60
     max_radius: 50.0
-    score_threshold: 0.7
+    score_threshold: 0.85
     min_ts_gap: 5.0
     min_query_interval: 2.0
   gtsam_backend:
