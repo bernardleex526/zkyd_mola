@@ -73,3 +73,68 @@ colcon build --cmake-args -DCMAKE_PREFIX_PATH="$MRPT_ROOT/lib/cmake;$MRPT_ROOT/s
 8. **nanoflann 版本不足（警告非错误）**：`mola_metric_maps` 提示 nanoflann 1.9.0 < 1.10，`mola::IncrementalPointCloud` 以 stub 形式构建（运行时抛出），其余功能不受影响。
 9. **仓库结构差异**：MOLA 3.1.0 与简报预期的 2.x 布局不同——无 `mola_cli`/`mola_lib`/`mola_gtsam_backend`/`mola_lidar_odometry`/`mola_input_kitti_dataset`；CLI 由 `mola_launcher` 提供 `mola-cli`，核心库为 `mola` + `mola_kernel`。Task 2/3 以 `mola-cli`（mola_launcher）为准。
 10. **运行时注意**：mola-cli 运行需要 `source ~/mola_ws/install/setup.bash`（含各包 lib 路径）且 LD_LIBRARY_PATH 含 `~/aptroot/opt/ros/humble/lib`（MRPT 2.15.18 解包库）。
+
+## 4. Task 2：demo 运行观察（2026-08-07）
+
+> 结论：**自己 livox bag 不兼容（无 PointCloud2 话题），方案 B 走通**——MOLA 官方 mola_test_datasets 的 KITTI rawlog 与 rslidar mcap 均回放成功。headless 运行（WSL 无 DISPLAY，去掉 viz 模块即可）。
+
+### 4.1 运行环境与启动方式
+
+```bash
+# 统一运行环境（脚本 task2-env.sh，等价下面三行）
+source /opt/ros/humble/setup.bash
+source ~/mola_ws/install/setup.bash
+export LD_LIBRARY_PATH=~/aptroot/opt/ros/humble/lib:$LD_LIBRARY_PATH
+# mcap 插件需要再暴露 aptroot：
+export AMENT_PREFIX_PATH=~/aptroot/opt/ros/humble:$AMENT_PREFIX_PATH
+
+mola-cli <config.yaml>     # 注意：3.1.0 用位置参数传 yaml，没有 --cfg 选项
+```
+
+- 3.1.0 无 `--cfg` 参数（`mola-cli --help` 确认），配置文件为位置参数，支持多文件合并（modules 段）。
+- 无 DISPLAY → 直接去掉配置里的 `MolaViz/MolaVizImGui` 模块与 `gui_preview_sensors` 即 headless 运行。
+- 陷阱：stdout 重定向到文件时 MRPT 日志走块缓冲，回放快的 demo 可能"零输出"，需 `stdbuf -oL -eL` 或管道。
+
+### 4.2 模块清单（3.1.0 实装，`mola-cli --list-modules` + `--rtti-list-all`）
+
+输入：`mola::BinFileDataset`（KITTI 格式 .bin 目录）、`mola::RawlogDataset`、`mola::Rosbag2Dataset`、`mola::VideoDataset`；
+地图/ICP：`HashedVoxelPointCloud`、`IncrementalPointCloud`（nanoflann stub）、`KeyframePointCloudMap`、`NDT`、`OccGrid`、`SparseTrees/SparseVoxelPointCloud` + `mp2p_icp::*`；
+其他：`MolaViz`、`MolaVizImGui`、`BridgeROS2`。
+
+**无 SLAM 前端模块**：mola_demos 里 `kitti_just_replay*.yaml` 引用的 `mola::KittiOdometryDataset` 在 3.1.0 中不存在（仓库已拆分为独立仓库 mola_lidar_odometry / mola_state_estimation 等，本工作区未构建）→ 回放时日志 `Dropping observation 'lidar': no consumer is attached`（无 consumer 是预期现象，demo 仅回放）。
+
+### 4.3 方案 A：自己的 livox bag（失败，数据格式不兼容）
+
+- bag：`/mnt/d/slam/data/bag_ros2/bag_ros2/mid360s_office_loop_01_0.db3`（sqlite3，1.08GB，266s，55900 条）：`/livox/lidar`（livox_ros_driver2/msg/CustomMsg ×2662）、`/livox/imu`（sensor_msgs/msg/Imu ×53238）。**无 PointCloud2 话题**。
+- `Rosbag2Dataset` 的 `mapTopic2Class` 只认 Imu/Image/CompressedImage/PointCloud2/LaserScan/NavSatFix/GPSFix；CustomMsg 无映射。显式 `sensors: [{topic: /livox/lidar, type: CObservationPointCloud}]` 后按 PointCloud2 线格式反序列化 CustomMsg 数据失败，逐条报错（`Fast CDR exception deserializing message of type sensor_msgs::msg::dds_::PointCloud2_`），90s 运行无崩溃、无 SLAM 输出。另因 bag 无 /tf，`lookupSensorPose` 持续告警（非致命）。
+- 结论：**数据不兼容而非 MOLA 故障**；若要用该 bag 需先转成 PointCloud2（livox_ros_driver2 消息类型本环境也未安装）。
+
+### 4.4 方案 A 变体（成功）：Rosbag2Dataset + 官方 rslidar mcap
+
+- 数据：`mola_test_datasets`（GitHub MOLAorg/mola_test_datasets，develop 分支，codeload tarball 153MB）`datasets/rslidar_warehouse/rslidar_fragment.mcap`：`/rslidar_points`（PointCloud2 ×23，2.2s）。
+- 前置：环境无 mcap 存储插件（`ros2 bag info -s` 只有 sqlite3）→ 无 sudo 安装：`apt-get download ros-humble-rosbag2-storage-mcap ros-humble-mcap-vendor` + `dpkg -x` 到 `~/aptroot/`，并 `export AMENT_PREFIX_PATH=~/aptroot/opt/ros/humble:$AMENT_PREFIX_PATH`。
+- 运行：自动话题映射日志 `- ADDED /rslidar_points (sensor_msgs/msg/PointCloud2): as CObservationPointCloud`，23 条回放完成，`End of dataset reached` 后空转等 Ctrl-C，无崩溃。
+
+### 4.5 方案 B（成功）：RawlogDataset + KITTI rawlog
+
+- KITTI 官网 `data_odometry_velodyne/00.zip` 已改邮箱门控（download.php 表单 POST 拿不到直链，旧 S3 地址 404）→ 改用官方 mola_test_datasets 的 `datasets/kitti/kitti_00_extract.rawlog`（KITTI odometry 00 前若干帧：lidar + 双目 + 真值位姿，6.7MB）。
+- 配置关键参数：`execution_rate: 150`（Hz）、`time_warp_scale: 1.0`、`start_paused: false`；启动日志：`Instantiating module 'dataset_input' of type 'mola::RawlogDataset'` → `Entering main MOLA application loop` → 传感器 `lidar/image_0/image_1/ground_truth` 回放（`Dropping observation ... no consumer attached` 警告）→ `End of dataset reached! Nothing else to publish (CTRL+C to quit)`。
+- 资源占用（ps 采样，31GB/20 核 WSL）：RSS 稳定 ~124MB（0.3%），CPU 回放瞬间 ~8% 后空转 1.7%。方案 A livox 跑 90s 日志 10.9MB（反序列化错误刷屏）。
+- 输出物：**无文件输出**（纯回放 demo；`RawlogDataset::initialize_rds` 未调用基类、忽略通用 `export_to_rawlog` 参数），产物为终端日志。
+
+### 4.6 其他报错与处理
+
+| 报错 | 处理 |
+|---|---|
+| `mola-cli --cfg` 不识别 | 3.1.0 用位置参数传 yaml |
+| `git clone`（7890 代理）TLS 握手失败 | 改用 `curl codeload.github.com/.../tar.gz/refs/heads/develop` 下载 tarball |
+| mcap 无存储插件 | apt-get download + dpkg -x 到 ~/aptroot + AMENT_PREFIX_PATH（同 MRPT 做法） |
+| 无 DISPLAY（WSL） | 移除 viz 模块 headless 运行 |
+| 重定向日志 0 字节（块缓冲假象） | `stdbuf -oL -eL` |
+| nanoflann 1.9.0 风险 | **未触发**：本工作区无使用 IncrementalPointCloud 的模块/配置（stub 类存在但未被调用） |
+
+### 4.7 遗留/建议
+
+- 若要跑完整 SLAM（非仅回放），需在工作区补入 mola_lidar_odometry、mola_state_estimation、mola_sm_loop_closure 等独立仓库（官方文档列出的完整构建集）并重建；此属后续任务范围。
+- livox bag 若要用，建议用 livox_ros_driver2 转 PointCloud2 后录制（或写转换节点）；mola_input_rosbag2 不支持 CustomMsg。
+
