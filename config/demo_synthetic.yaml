@@ -19,6 +19,6 @@ modules:
     max_radius: 50.0
     score_threshold: 0.90
     min_ts_gap: 5.0
-    min_query_interval: 2.0
+    min_query_interval: 0.5
   gtsam_backend:
     optimize_every_n: 10

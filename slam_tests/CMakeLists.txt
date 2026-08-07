@@ -13,6 +13,7 @@ add_executable(slam_core_tests
   test_scan_context.cpp
   test_reloc_scancontext.cpp
   test_engine.cpp
+  test_e2e.cpp
 )
 target_link_libraries(slam_core_tests PRIVATE slam_core GTest::gtest_main)
 target_compile_definitions(slam_core_tests PRIVATE
