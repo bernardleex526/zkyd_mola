@@ -1881,19 +1881,27 @@ void DummyOdom::start() {
 
 void DummyOdom::stop() {}
 
-// 位置网格相关"场景"：网格单元不同 → 保留的方位角子集不同 → ScanContext 不同
-// （同单元重访 → 完全相同点云 → 相似度 1.0；不同单元 → ≈0.48）
+// 位置网格相关"场景"：网格单元 → 5 组方位角删减模式之一（mod-5 删减，
+// 每组删 (k+res)%5==0 的方位角，保留 12-13 个）。
+// 分组依据（探针实测，max_radius=50）：跨模式相似度最大 0.872（res0×res4），
+// 同模式 = 1.0；阈值取 0.90 可靠分离。分组原则：同一边的相邻单元共享模式
+// （时间间隔 < min_ts_gap=5s 会被回环模块拒绝），跨边单元必为不同模式：
+//   (0,0)→0（side1 起点 / side4 收尾 / 重访帧，真实起点邻域）；
+//   (1,0)→1, (2,0)→1； (2,1)→2, (2,2)→2； (1,2)→3, (0,2)→3； (0,1)→4；
+//   (1,1)→4（e2e 轨迹不经过，任意安全值）。
 PointCloud DummyOdom::makeCloud(const Pose3D& pose) const {
   const int ix = int(std::llround(pose.t.x() / 5.0));
   const int iy = int(std::llround(pose.t.y() / 5.0));
-  const int cell_id = ix + iy;
+  const int cell_id = ix * 3 + iy;  // 0..8
+  static const int residue_of[9] = {0, 4, 3, 1, 4, 3, 1, 2, 2};
+  const int res = residue_of[cell_id % 9];
   PointCloud c;
   c.timestamp = pose.timestamp;
   for (int ring = 0; ring < 5; ++ring) {
     const double r = 2.0 + ring * 4.0;
     const double z = 0.5 + ring * 0.4;
     for (int k = 0; k < 16; ++k) {
-      if ((k + cell_id) % 3 == 0) continue;
+      if ((k + res) % 5 == 0) continue;
       const double az = 2.0 * M_PI * k / 16.0;
       c.points.push_back({float(r * std::cos(az)), float(r * std::sin(az)), float(z), 0.f});
     }
@@ -2218,7 +2226,7 @@ modules:
     n_rings: 20
     n_sectors: 60
     max_radius: 50.0
-    score_threshold: 0.85
+    score_threshold: 0.90
     min_ts_gap: 5.0
     min_query_interval: 2.0
   gtsam_backend:
