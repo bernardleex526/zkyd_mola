@@ -7,6 +7,7 @@ FetchContent_MakeAvailable(googletest)
 
 add_executable(slam_core_tests
   test_smoke.cpp
+  test_datatypes.cpp
 )
 target_link_libraries(slam_core_tests PRIVATE slam_core GTest::gtest_main)
 include(GoogleTest)
