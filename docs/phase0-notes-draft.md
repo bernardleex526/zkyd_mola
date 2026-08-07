@@ -145,7 +145,7 @@ mola-cli <config.yaml>     # 注意：3.1.0 用位置参数传 yaml，没有 --c
 
 ### 5.1 LMR 数据表示：3.1.0 已无 LMR 概念（重要架构变化）
 
-- 全仓库 grep `LMR`（含 docs/）**0 命中**——2.x 的 LMR（Local Map Representation）已被**关键帧 + 中央地图**架构取代。
+- 主仓库 `~/mola_ws/src/mola`（排除 3rdparty）grep `LMR`（含 docs/）**0 命中**——2.x 的 LMR（Local Map Representation）已被**关键帧 + 中央地图**架构取代。
 - 替代物：`mola_kernel/include/mola_kernel/interfaces/SharedKeyframeMap.h`——前端（LIO/VIO）向中央地图后端插入关键帧的 **sink 接口**（mixin），经 `findService<SharedKeyframeMap>()` 发现：
   - `KeyframeInsertRequest` 字段：`timestamp`（mrpt::Clock::time_point）、`source_frame_id`（前端名，如 "odom_lidar"）、`pose_in_source`（CPose3DPDFGaussian，车辆位姿在里程计源系下）、`observations`（mrpt::obs::CSensoryFrame，含点云/图像/IMU）、`quality`（[0,1]）。
   - 约定：后端按**相对运动**链式连接同源关键帧（反映前端局部精度），绝对位姿仅用于锚定各源首帧；请求协方差仅供参考，噪声由后端自配；实现要求线程安全。
@@ -168,7 +168,8 @@ mola-cli <config.yaml>     # 注意：3.1.0 用位置参数传 yaml，没有 --c
 
 ### 5.3 后端：本构建集无 GTSAM、无因子图（重要架构发现）
 
-- 全树 grep `BetweenFactor`/`noiseModel`/`gtsam`/`g2o`/`pose_graph`：**0 命中**（仅 imgui 3rdparty 假阳性与接口注释文字提及 "factor"）；`package.xml` 亦无 gtsam 依赖。
+- **构建代码（.cpp/.h，排除 3rdparty 与 .git/）grep `BetweenFactor`/`noiseModel`/`gtsam`/`g2o`/`pose_graph`：0 命中**（唯一例外是 `SparseVoxelPointCloud.h:101` 的辅助函数 `g2o()`——"global→outer"体素索引换算，与 g2o 图优化库无关）；`package.xml` 亦无 gtsam 依赖。
+- 引用 gtsam/g2o 的内容都在 docs 与 demo 配置（非构建代码）：`docs/source/module-mola-slam-gtsam.rst`、`docs/source/demo-pose-graph-g2o-file.rst`，以及 `mola_demos/mola-cli-launchs/work-in-progress/` 下 6 个配置（`pose_graph_g2o_file.yaml`、`kitti_monocular.yml`、`kitti_stereo.yml`、`euroc_monocular.yml`、`euroc_stereo.yml`、`rawlog_odom_and_lidar.yaml`）——均指向独立仓库模块（mola_state_estimation 等），不在本构建集内。
 - 因子图/图优化后端在**独立仓库 `mola_state_estimation`**（官方文档完整构建集含它，本工作区未构建）；`SharedKeyframeMap` 注释描述的"后端按自配噪声建相对位姿因子"即指该仓库，本工作区仅有接口层。
 - 本工作区实际可用的"后端/优化"能力：`mola_metric_maps`（地图） + **mp2p_icp**（配准：Matcher_Point2Plane/Point2Line 等 + Solver_GaussNewton/Horn/OLAE）。
 - **结论**：Phase 1 若只做"里程计级"SLAM 可基于 mp2p_icp + 地图模块自研；要做含回环/图优化的完整 SLAM，必须补 mola_state_estimation（及其 gtsam 依赖）等仓库——建议提前评估依赖与构建时间。
