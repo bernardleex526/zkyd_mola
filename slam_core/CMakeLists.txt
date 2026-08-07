@@ -5,6 +5,7 @@ find_package(GTSAM REQUIRED)
 add_library(slam_core STATIC
   src/version.cpp
   src/datatypes.cpp
+  src/gtsam_backend.cpp
 )
 target_include_directories(slam_core PUBLIC include)
 target_link_libraries(slam_core PUBLIC Eigen3::Eigen yaml-cpp gtsam)
