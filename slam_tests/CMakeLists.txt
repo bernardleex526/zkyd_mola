@@ -10,6 +10,7 @@ add_executable(slam_core_tests
   test_datatypes.cpp
   test_modules.cpp
   test_gtsam_backend.cpp
+  test_scan_context.cpp
 )
 target_link_libraries(slam_core_tests PRIVATE slam_core GTest::gtest_main)
 include(GoogleTest)
