@@ -1389,7 +1389,7 @@ PointCloud makeSceneCloud(double ts, int cell_id) {
     const double r = 2.0 + ring * 4.0;
     const double z = 0.5 + ring * 0.4;
     for (int k = 0; k < 16; ++k) {
-      if ((k + cell_id) % 3 == 0) continue;  // cell 不同 → 支撑集不同 → 相似度低
+      if ((k + cell_id) % 3 == 0) continue;  // cell 不同 → 支撑集不同 → 相似度显著低于同 cell（1.0）；实测相邻 cell ≈0.858
       const double az = 2.0 * M_PI * k / 16.0;
       c.points.push_back({float(r * std::cos(az)), float(r * std::sin(az)), float(z), 0.f});
     }
@@ -1419,7 +1419,8 @@ TEST(ScanContextReloc, EmitsLoopConstraintOnRevisit) {
   reloc.setConstraintCallback([&](const RelativeConstraint& c) { got.push_back(c); });
 
   reloc.feedLMR(makeLMR(0.0, makeSceneCloud(0.0, 0), Eigen::Vector3d::Zero()));
-  // 不同场景帧（cell_id 不同 → 相似度 ≈0.48 < 0.7）
+  // 不同场景帧：cell_id 1 vs 0 相似度实测 ≈0.858 > 阈值 0.7——本测试不靠相似度分离，
+  // 靠 min_ts_gap=5 拒绝（帧 0 与帧 1 时间差 1s < 5s，无候选）
   reloc.feedLMR(makeLMR(1.0, makeSceneCloud(1.0, 1), Eigen::Vector3d(1, 0, 0)));
   reloc.query(makeLMR(1.0, makeSceneCloud(1.0, 1), Eigen::Vector3d(1, 0, 0)));
   EXPECT_TRUE(got.empty());
