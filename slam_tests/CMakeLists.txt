@@ -26,10 +26,13 @@ add_executable(slam_modular_core_tests
   test_engine_config.cpp
   test_reorder_buffer.cpp
   test_engine_ordering.cpp
+  test_gtsam_backend_contract.cpp
+  test_gtsam_loop_closure.cpp
 )
 target_link_libraries(slam_modular_core_tests PRIVATE
   slam_core_api
   slam_engine
+  backend_gtsam
   GTest::gtest_main
 )
 target_compile_definitions(slam_modular_core_tests PRIVATE
