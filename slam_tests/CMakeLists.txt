@@ -22,6 +22,8 @@ target_compile_definitions(slam_core_tests PRIVATE
 add_executable(slam_modular_core_tests
   test_core_types.cpp
   test_validation.cpp
+  test_engine_lifecycle.cpp
+  test_engine_config.cpp
 )
 target_link_libraries(slam_modular_core_tests PRIVATE
   slam_core_api

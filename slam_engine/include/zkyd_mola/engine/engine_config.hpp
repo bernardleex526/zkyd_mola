@@ -1,0 +1,23 @@
+#pragma once
+
+#include "zkyd_mola/core/status.hpp"
+#include "zkyd_mola/core/types.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+namespace zkyd {
+
+struct EngineConfig {
+  TimestampNs max_lateness_ns = 100'000'000;
+  std::size_t loop_queue_capacity = 32;
+  std::size_t backend_queue_capacity = 64;
+  std::size_t map_queue_capacity = 4;
+  std::int64_t plugin_deadline_ms = 1000;
+};
+
+Status validateEngineConfig(const EngineConfig& config);
+Result<EngineConfig> loadEngineConfig(const std::string& yaml_path);
+
+}  // namespace zkyd

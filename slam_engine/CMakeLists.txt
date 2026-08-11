@@ -9,12 +9,17 @@ if(NOT TARGET slam_core_api)
                    ${CMAKE_CURRENT_BINARY_DIR}/slam_core_api)
 endif()
 
-add_library(slam_engine INTERFACE)
+find_package(yaml-cpp REQUIRED)
+
+add_library(slam_engine STATIC
+  src/engine.cpp
+  src/engine_config.cpp
+)
 add_library(zkyd_mola::slam_engine ALIAS slam_engine)
 
-target_compile_features(slam_engine INTERFACE cxx_std_17)
-target_include_directories(slam_engine INTERFACE
+target_compile_features(slam_engine PUBLIC cxx_std_17)
+target_include_directories(slam_engine PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>
 )
-target_link_libraries(slam_engine INTERFACE slam_core_api)
+target_link_libraries(slam_engine PUBLIC slam_core_api yaml-cpp)
