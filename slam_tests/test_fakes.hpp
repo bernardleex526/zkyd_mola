@@ -1,0 +1,237 @@
+#pragma once
+
+#include "zkyd_mola/core/plugin.hpp"
+
+#include <chrono>
+#include <stdexcept>
+#include <thread>
+#include <utility>
+
+namespace zkyd::test {
+
+struct FakePluginControl {
+  std::uint32_t api_version = kPluginApiVersion;
+  Status configure_status = Status::okStatus();
+  Status reset_status = Status::okStatus();
+  Status start_status = Status::okStatus();
+  Status stop_status = Status::okStatus();
+  ModuleHealth module_health;
+  bool throw_on_call = false;
+  std::chrono::milliseconds delay{0};
+  std::size_t configure_calls = 0;
+  std::size_t reset_calls = 0;
+  std::size_t start_calls = 0;
+  std::size_t stop_calls = 0;
+
+  void beforeCall() const {
+    if (delay.count() > 0) {
+      std::this_thread::sleep_for(delay);
+    }
+    if (throw_on_call) {
+      throw std::runtime_error("injected fake plugin failure");
+    }
+  }
+};
+
+class FakeLoopDetector final : public LoopDetectorPlugin {
+ public:
+  FakePluginControl control;
+  Status add_status = Status::okStatus();
+  Result<std::vector<LoopCandidate>> detect_result =
+      Result<std::vector<LoopCandidate>>::success({});
+  std::vector<LocalMapFrame> frames;
+
+  std::uint32_t apiVersion() const override { return control.api_version; }
+  Status configure(const ParameterMap&) override {
+    ++control.configure_calls;
+    control.beforeCall();
+    return control.configure_status;
+  }
+  Status resetSession() override {
+    ++control.reset_calls;
+    frames.clear();
+    control.beforeCall();
+    return control.reset_status;
+  }
+  Status start() override {
+    ++control.start_calls;
+    control.beforeCall();
+    return control.start_status;
+  }
+  Status stop() override {
+    ++control.stop_calls;
+    control.beforeCall();
+    return control.stop_status;
+  }
+  ModuleHealth health() const override { return control.module_health; }
+  Status addFrame(const LocalMapFrame& frame) override {
+    control.beforeCall();
+    frames.push_back(frame);
+    return add_status;
+  }
+  Result<std::vector<LoopCandidate>> detect(
+      const LocalMapFrame&) override {
+    control.beforeCall();
+    return detect_result;
+  }
+};
+
+class FakeRegistration final : public RegistrationPlugin {
+ public:
+  FakePluginControl control;
+  Result<RegistrationResult> result =
+      Result<RegistrationResult>::success(RegistrationResult{});
+  std::size_t align_calls = 0;
+
+  std::uint32_t apiVersion() const override { return control.api_version; }
+  Status configure(const ParameterMap&) override {
+    ++control.configure_calls;
+    control.beforeCall();
+    return control.configure_status;
+  }
+  Status resetSession() override {
+    ++control.reset_calls;
+    control.beforeCall();
+    return control.reset_status;
+  }
+  Status start() override {
+    ++control.start_calls;
+    control.beforeCall();
+    return control.start_status;
+  }
+  Status stop() override {
+    ++control.stop_calls;
+    control.beforeCall();
+    return control.stop_status;
+  }
+  ModuleHealth health() const override { return control.module_health; }
+  Result<RegistrationResult> align(const LocalMapFrame&, const LocalSubmap&,
+                                   const Pose3D&) override {
+    ++align_calls;
+    control.beforeCall();
+    return result;
+  }
+};
+
+class FakeBackend final : public BackendPlugin {
+ public:
+  FakePluginControl control;
+  Status add_keyframe_status = Status::okStatus();
+  Status add_constraint_status = Status::okStatus();
+  Result<TrajectoryRevision> optimize_result =
+      Result<TrajectoryRevision>::success(TrajectoryRevision{});
+  std::vector<LocalMapFrame> keyframes;
+  std::vector<RelativeConstraint> constraints;
+
+  std::uint32_t apiVersion() const override { return control.api_version; }
+  Status configure(const ParameterMap&) override {
+    ++control.configure_calls;
+    control.beforeCall();
+    return control.configure_status;
+  }
+  Status resetSession() override {
+    ++control.reset_calls;
+    keyframes.clear();
+    constraints.clear();
+    control.beforeCall();
+    return control.reset_status;
+  }
+  Status start() override {
+    ++control.start_calls;
+    control.beforeCall();
+    return control.start_status;
+  }
+  Status stop() override {
+    ++control.stop_calls;
+    control.beforeCall();
+    return control.stop_status;
+  }
+  ModuleHealth health() const override { return control.module_health; }
+  Status addKeyframe(const LocalMapFrame& frame) override {
+    control.beforeCall();
+    keyframes.push_back(frame);
+    return add_keyframe_status;
+  }
+  Status addConstraint(const RelativeConstraint& constraint) override {
+    control.beforeCall();
+    constraints.push_back(constraint);
+    return add_constraint_status;
+  }
+  Result<TrajectoryRevision> optimize() override {
+    control.beforeCall();
+    return optimize_result;
+  }
+};
+
+class FakeGlobalMap final : public GlobalMapPlugin {
+ public:
+  FakePluginControl control;
+  Result<MapRevision> rebuild_result =
+      Result<MapRevision>::success(MapRevision{});
+  std::size_t rebuild_calls = 0;
+
+  std::uint32_t apiVersion() const override { return control.api_version; }
+  Status configure(const ParameterMap&) override {
+    ++control.configure_calls;
+    control.beforeCall();
+    return control.configure_status;
+  }
+  Status resetSession() override {
+    ++control.reset_calls;
+    control.beforeCall();
+    return control.reset_status;
+  }
+  Status start() override {
+    ++control.start_calls;
+    control.beforeCall();
+    return control.start_status;
+  }
+  Status stop() override {
+    ++control.stop_calls;
+    control.beforeCall();
+    return control.stop_status;
+  }
+  ModuleHealth health() const override { return control.module_health; }
+  Result<MapRevision> rebuild(const std::vector<LocalMapFrame>&,
+                              const TrajectoryRevision&) override {
+    ++rebuild_calls;
+    control.beforeCall();
+    return rebuild_result;
+  }
+};
+
+class FakeMapProjection final : public MapProjectionPlugin {
+ public:
+  FakePluginControl control;
+  Result<OccupancyGrid2D> project_result =
+      Result<OccupancyGrid2D>::success(OccupancyGrid2D{});
+
+  std::uint32_t apiVersion() const override { return control.api_version; }
+  Status configure(const ParameterMap&) override {
+    ++control.configure_calls;
+    control.beforeCall();
+    return control.configure_status;
+  }
+  Status resetSession() override {
+    ++control.reset_calls;
+    control.beforeCall();
+    return control.reset_status;
+  }
+  Status start() override {
+    ++control.start_calls;
+    control.beforeCall();
+    return control.start_status;
+  }
+  Status stop() override {
+    ++control.stop_calls;
+    control.beforeCall();
+    return control.stop_status;
+  }
+  ModuleHealth health() const override { return control.module_health; }
+  Result<OccupancyGrid2D> project(const MapRevision&) override {
+    control.beforeCall();
+    return project_result;
+  }
+};
+
+}  // namespace zkyd::test
