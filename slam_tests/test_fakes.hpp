@@ -169,6 +169,8 @@ class FakeGlobalMap final : public GlobalMapPlugin {
   Result<MapRevision> rebuild_result =
       Result<MapRevision>::success(MapRevision{});
   std::size_t rebuild_calls = 0;
+  std::vector<LocalMapFrame> last_frames;
+  TrajectoryRevision last_trajectory;
 
   std::uint32_t apiVersion() const override { return control.api_version; }
   Status configure(const ParameterMap&) override {
@@ -178,6 +180,8 @@ class FakeGlobalMap final : public GlobalMapPlugin {
   }
   Status resetSession() override {
     ++control.reset_calls;
+    last_frames.clear();
+    last_trajectory = TrajectoryRevision{};
     control.beforeCall();
     return control.reset_status;
   }
@@ -192,10 +196,12 @@ class FakeGlobalMap final : public GlobalMapPlugin {
     return control.stop_status;
   }
   ModuleHealth health() const override { return control.module_health; }
-  Result<MapRevision> rebuild(const std::vector<LocalMapFrame>&,
-                              const TrajectoryRevision&) override {
+  Result<MapRevision> rebuild(const std::vector<LocalMapFrame>& frames,
+                              const TrajectoryRevision& trajectory) override {
     ++rebuild_calls;
     control.beforeCall();
+    last_frames = frames;
+    last_trajectory = trajectory;
     return rebuild_result;
   }
 };

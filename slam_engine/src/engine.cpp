@@ -42,6 +42,24 @@ Status invoke(const std::string& module, const std::string& operation,
   }
 }
 
+template <typename Value, typename Function>
+Result<Value> invokeResult(const std::string& module,
+                           const std::string& operation,
+                           Function&& function) {
+  try {
+    Result<Value> result = std::forward<Function>(function)();
+    result.status = annotate(std::move(result.status), module, operation);
+    return result;
+  } catch (const std::exception& exception) {
+    return Result<Value>::failure(Status::error(
+        ErrorCode::InternalError, module, operation, exception.what()));
+  } catch (...) {
+    return Result<Value>::failure(Status::error(
+        ErrorCode::InternalError, module, operation,
+        "unknown plugin exception"));
+  }
+}
+
 template <typename Plugin>
 Status validateSlot(const PluginInstance<Plugin>& instance) {
   if (instance.name.empty() || !instance.plugin) {
@@ -146,6 +164,7 @@ Status Engine::activate() {
   session_state_ = SessionState{};
   reorder_buffer_.reset(config_.max_lateness_ns);
   previous_committed_frame_.reset();
+  committed_frames_.clear();
   if (const Status status = resetSlot(plugins_.loop_detector); !status.isOk()) {
     return status;
   }
@@ -241,7 +260,44 @@ Status Engine::commitFrames(const std::vector<LocalMapFrame>& frames) {
       }
     }
     previous_committed_frame_ = frame;
+    committed_frames_.push_back(frame);
   }
+  return Status::okStatus();
+}
+
+Status Engine::optimizeAndRebuild() {
+  if (state_ != EngineState::Active) {
+    return invalidState("optimizeAndRebuild");
+  }
+  auto trajectory = invokeResult<TrajectoryRevision>(
+      plugins_.backend.name, "optimize",
+      [&]() { return plugins_.backend.plugin->optimize(); });
+  if (!trajectory.ok()) {
+    return trajectory.status;
+  }
+  if (trajectory.value->revision_id == session_state_.trajectory_revision) {
+    return Status::okStatus();
+  }
+  if (trajectory.value->revision_id < session_state_.trajectory_revision) {
+    return Status::error(ErrorCode::InvalidData, plugins_.backend.name,
+                         "optimize", "trajectory revision regressed");
+  }
+
+  session_state_.trajectory_revision = trajectory.value->revision_id;
+  auto map = invokeResult<MapRevision>(
+      plugins_.global_map.name, "rebuild", [&]() {
+        return plugins_.global_map.plugin->rebuild(committed_frames_,
+                                                   *trajectory.value);
+      });
+  if (!map.ok()) {
+    return map.status;
+  }
+  if (map.value->revision_id != trajectory.value->revision_id) {
+    return Status::error(ErrorCode::InvalidData, plugins_.global_map.name,
+                         "rebuild",
+                         "map revision does not match trajectory revision");
+  }
+  session_state_.map_revision = map.value->revision_id;
   return Status::okStatus();
 }
 

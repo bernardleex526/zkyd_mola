@@ -49,6 +49,7 @@ class Engine {
   Status activate();
   Status feed(const LocalMapFrame& frame);
   Status flush();
+  Status optimizeAndRebuild();
   Status deactivate();
   Status finalize();
 
@@ -65,6 +66,7 @@ class Engine {
   SessionState session_state_;
   ReorderBuffer reorder_buffer_;
   std::optional<LocalMapFrame> previous_committed_frame_;
+  std::vector<LocalMapFrame> committed_frames_;
 };
 
 }  // namespace zkyd

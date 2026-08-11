@@ -28,11 +28,13 @@ add_executable(slam_modular_core_tests
   test_engine_ordering.cpp
   test_gtsam_backend_contract.cpp
   test_gtsam_loop_closure.cpp
+  test_global_map_rebuild.cpp
 )
 target_link_libraries(slam_modular_core_tests PRIVATE
   slam_core_api
   slam_engine
   backend_gtsam
+  map_voxel
   GTest::gtest_main
 )
 target_compile_definitions(slam_modular_core_tests PRIVATE
