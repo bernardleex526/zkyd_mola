@@ -30,7 +30,6 @@
 - Create: `slam_core_api/package.xml`
 - Create: `slam_engine/CMakeLists.txt`
 - Create: `slam_engine/package.xml`
-- Create: `slam_tests/test_fakes.hpp`
 - Modify: `slam_tests/CMakeLists.txt`
 
 - [ ] **Step 1: 记录未修改基线**
@@ -51,13 +50,11 @@ Expected: 现有 20 个测试全部通过；把数量和命令记入提交说明
 ```cmake
 add_subdirectory(slam_core_api)
 add_subdirectory(slam_engine)
-add_subdirectory(slam_plugins/backend_gtsam)
-add_subdirectory(slam_plugins/detector_scancontext)
-add_subdirectory(slam_plugins/map_voxel)
+add_subdirectory(slam_core)
 add_subdirectory(slam_tests)
 ```
 
-`test_fakes.hpp` 提供 `FakeLoopDetector`、`FakeRegistration`、`FakeBackend`、`FakeGlobalMap`，每个 fake 支持注入返回值、抛异常、阻塞和调用计数。fake 只用于测试，不安装。
+插件子目录在对应实现任务创建目录时再加入根构建，避免 CMake 引用尚不存在的目录。测试 fake 依赖 Task 2 的接口，因此也在 Task 2 创建。
 
 - [ ] **Step 3: 验证 target 可独立配置**
 
@@ -74,7 +71,7 @@ Expected: 两次构建均成功，`slam_core_api` 不通过传递依赖获得 GT
 
 ```bash
 cd /mnt/d/slam/zkyd_mola
-git add CMakeLists.txt slam_core_api slam_engine slam_tests/CMakeLists.txt slam_tests/test_fakes.hpp
+git add CMakeLists.txt slam_core_api slam_engine slam_tests/CMakeLists.txt
 git commit -m "build: establish modular core targets"
 ```
 
@@ -90,6 +87,7 @@ git commit -m "build: establish modular core targets"
 - Create: `slam_core_api/include/zkyd_mola/core/plugin.hpp`
 - Create: `slam_core_api/src/types.cpp`
 - Create: `slam_core_api/src/validation.cpp`
+- Create: `slam_tests/test_fakes.hpp`
 - Create: `slam_tests/test_core_types.cpp`
 - Create: `slam_tests/test_validation.cpp`
 
@@ -119,6 +117,8 @@ Expected: 因新头文件和类型尚不存在而失败。
 - [ ] **Step 3: 实现设计规格中的完整契约**
 
 必须实现：`KeyframeId`、`RevisionId`、`TimestampNs`、`Pose3D`、`PointXYZI`、`PointCloud`、`OdometryEstimate`、`LocalMapFrame`、`RelativeConstraint`、`TrajectoryRevision`、`MapRevision`、`OccupancyGrid2D`、`LoopCandidate`、`LocalSubmap`、`RegistrationResult`、`Status`、`Result<T>`、`ModuleHealth`、`ParameterMap` 以及五类纯 C++ 算法插件接口。
+
+`test_fakes.hpp` 在接口可用后提供 `FakeLoopDetector`、`FakeRegistration`、`FakeBackend`、`FakeGlobalMap`，每个 fake 支持注入返回值、抛异常、阻塞和调用计数；fake 只用于测试，不安装。
 
 `Pose3D` 不再携带时间戳、frame id 或 source id；这些元数据只存在于所属消息。`validateInformation()` 使用 `Eigen::LLT` 验证有限、对称和正定，容差为 `1e-9`。四元数范数偏离 1 超过 `1e-6` 时拒绝，不静默归一化。
 

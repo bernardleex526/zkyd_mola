@@ -15,7 +15,12 @@ add_executable(slam_core_tests
   test_engine.cpp
   test_e2e.cpp
 )
-target_link_libraries(slam_core_tests PRIVATE slam_core GTest::gtest_main)
+target_link_libraries(slam_core_tests PRIVATE
+  slam_core
+  slam_core_api
+  slam_engine
+  GTest::gtest_main
+)
 target_compile_definitions(slam_core_tests PRIVATE
   ZKYD_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../")
 include(GoogleTest)

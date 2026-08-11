@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>slam_engine</name>
+  <version>0.1.0</version>
+  <description>ROS-independent scheduling engine for zkyd_mola.</description>
+  <maintainer email="zkyd@local">zkyd</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>cmake</buildtool_depend>
+  <depend>slam_core_api</depend>
+
+  <export>
+    <build_type>cmake</build_type>
+  </export>
+</package>

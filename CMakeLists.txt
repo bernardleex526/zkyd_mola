@@ -6,5 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 enable_testing()
 
+add_subdirectory(slam_core_api)
+add_subdirectory(slam_engine)
 add_subdirectory(slam_core)
 add_subdirectory(slam_tests)
