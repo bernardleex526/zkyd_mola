@@ -2,9 +2,11 @@
 
 #include "zkyd_mola/core/plugin.hpp"
 #include "zkyd_mola/engine/engine_config.hpp"
+#include "zkyd_mola/engine/reorder_buffer.hpp"
 #include "zkyd_mola/engine/session_state.hpp"
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -46,6 +48,7 @@ class Engine {
   Status configure(const EngineConfig& config, PluginSet plugins);
   Status activate();
   Status feed(const LocalMapFrame& frame);
+  Status flush();
   Status deactivate();
   Status finalize();
 
@@ -54,10 +57,14 @@ class Engine {
   PluginNames pluginNames() const;
 
  private:
+  Status commitFrames(const std::vector<LocalMapFrame>& frames);
+
   EngineState state_ = EngineState::Created;
   EngineConfig config_;
   PluginSet plugins_;
   SessionState session_state_;
+  ReorderBuffer reorder_buffer_;
+  std::optional<LocalMapFrame> previous_committed_frame_;
 };
 
 }  // namespace zkyd

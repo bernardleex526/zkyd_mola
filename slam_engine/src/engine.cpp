@@ -144,6 +144,8 @@ Status Engine::activate() {
   }
 
   session_state_ = SessionState{};
+  reorder_buffer_.reset(config_.max_lateness_ns);
+  previous_committed_frame_.reset();
   if (const Status status = resetSlot(plugins_.loop_detector); !status.isOk()) {
     return status;
   }
@@ -195,7 +197,51 @@ Status Engine::feed(const LocalMapFrame& frame) {
   if (const Status status = validateLocalMapFrame(frame); !status.isOk()) {
     return status;
   }
+  auto result = reorder_buffer_.push(frame);
+  if (!result.ok()) {
+    if (result.status.operation == "rejectLateFrame") {
+      ++session_state_.late_frame_dropped;
+    } else if (result.status.operation == "rejectDuplicateFrame") {
+      ++session_state_.duplicate_frames_rejected;
+    }
+    return result.status;
+  }
   ++session_state_.accepted_frames;
+  return commitFrames(*result.value);
+}
+
+Status Engine::flush() {
+  if (state_ != EngineState::Active) {
+    return invalidState("flush");
+  }
+  return commitFrames(reorder_buffer_.flush());
+}
+
+Status Engine::commitFrames(const std::vector<LocalMapFrame>& frames) {
+  for (const LocalMapFrame& frame : frames) {
+    Status status = invoke(plugins_.backend.name, "addKeyframe", [&]() {
+      return plugins_.backend.plugin->addKeyframe(frame);
+    });
+    if (!status.isOk()) {
+      return status;
+    }
+
+    if (previous_committed_frame_.has_value()) {
+      RelativeConstraint constraint;
+      constraint.type = ConstraintType::Odometry;
+      constraint.from = previous_committed_frame_->keyframe_id;
+      constraint.to = frame.keyframe_id;
+      constraint.T_from_to =
+          frame.T_odom_base.relativeTo(previous_committed_frame_->T_odom_base);
+      status = invoke(plugins_.backend.name, "addConstraint", [&]() {
+        return plugins_.backend.plugin->addConstraint(constraint);
+      });
+      if (!status.isOk()) {
+        return status;
+      }
+    }
+    previous_committed_frame_ = frame;
+  }
   return Status::okStatus();
 }
 
@@ -204,7 +250,7 @@ Status Engine::deactivate() {
     return invalidState("deactivate");
   }
 
-  Status first_error = Status::okStatus();
+  Status first_error = flush();
   const auto stop = [&first_error](const auto& instance) {
     const Status status = stopSlot(instance);
     if (first_error.isOk() && !status.isOk()) {

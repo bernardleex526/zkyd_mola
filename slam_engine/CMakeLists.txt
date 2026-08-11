@@ -14,6 +14,7 @@ find_package(yaml-cpp REQUIRED)
 add_library(slam_engine STATIC
   src/engine.cpp
   src/engine_config.cpp
+  src/reorder_buffer.cpp
 )
 add_library(zkyd_mola::slam_engine ALIAS slam_engine)
 
