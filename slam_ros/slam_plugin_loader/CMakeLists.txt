@@ -9,6 +9,7 @@ find_package(slam_ros_api REQUIRED)
 find_package(yaml-cpp REQUIRED)
 
 add_library(slam_plugin_loader SHARED
+  src/plugin_config.cpp
   src/plugin_metadata.cpp
   src/plugin_set_loader.cpp
 )
@@ -72,6 +73,33 @@ if(BUILD_TESTING)
     zkyd_mola::slam_core_api
   )
   ament_target_dependencies(test_real_plugins pluginlib)
+
+  ament_add_gtest(test_config_switch
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../system_tests/plugin_loader/test_config_switch.cpp
+  )
+  target_compile_features(test_config_switch PRIVATE cxx_std_17)
+  target_compile_definitions(test_config_switch PRIVATE
+    ZKYD_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../.."
+  )
+  target_link_libraries(test_config_switch
+    slam_plugin_loader
+    zkyd_mola::slam_engine
+    test_plugins::test_plugins
+  )
+  ament_target_dependencies(test_config_switch pluginlib)
+
+  ament_add_gtest(test_bad_manifests
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../system_tests/plugin_loader/test_bad_manifests.cpp
+  )
+  target_compile_features(test_bad_manifests PRIVATE cxx_std_17)
+  target_compile_definitions(test_bad_manifests PRIVATE
+    ZKYD_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../.."
+  )
+  target_link_libraries(test_bad_manifests
+    slam_plugin_loader
+    test_plugins::test_plugins
+  )
+  ament_target_dependencies(test_bad_manifests pluginlib)
 endif()
 
 install(TARGETS slam_plugin_loader

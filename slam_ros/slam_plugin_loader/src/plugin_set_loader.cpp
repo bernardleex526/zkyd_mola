@@ -66,12 +66,14 @@ Result<PluginInstance<Base>> loadOne(const PluginLoadSpec& spec,
 
 }  // namespace
 
-LoadedPluginSet::LoadedPluginSet(std::shared_ptr<PluginLoaderBundle> loaders,
-                                 PluginInstance<LmrSourcePlugin> source,
-                                 PluginSet plugins)
+LoadedPluginSet::LoadedPluginSet(
+    std::shared_ptr<PluginLoaderBundle> loaders,
+    PluginInstance<LmrSourcePlugin> source, PluginSet plugins,
+    std::vector<LoadedPluginDiagnostic> diagnostics)
     : loaders_(std::move(loaders)),
       source_(std::move(source)),
-      plugins_(std::move(plugins)) {}
+      plugins_(std::move(plugins)),
+      diagnostics_(std::move(diagnostics)) {}
 
 PluginSetLoader::PluginSetLoader()
     : loaders_(std::make_shared<PluginLoaderBundle>()) {}
@@ -115,8 +117,22 @@ Result<LoadedPluginSet> PluginSetLoader::load(const PluginAssembly& assembly) {
   plugins.global_map = std::move(*global_map.value);
   plugins.projection = std::move(*projection.value);
 
+  const auto diagnostic = [](const std::string& role,
+                             const PluginLoadSpec& spec) {
+    return LoadedPluginDiagnostic{role, spec.instance_name, spec.class_id,
+                                  spec.manifest_path};
+  };
+  std::vector<LoadedPluginDiagnostic> diagnostics{
+      diagnostic("source", assembly.source),
+      diagnostic("detector", assembly.loop_detector),
+      diagnostic("registration", assembly.registration),
+      diagnostic("backend", assembly.backend),
+      diagnostic("global_map", assembly.global_map),
+      diagnostic("projection", assembly.projection),
+  };
+
   LoadedPluginSet candidate{loaders_, std::move(*source.value),
-                            std::move(plugins)};
+                            std::move(plugins), std::move(diagnostics)};
   return Result<LoadedPluginSet>::success(std::move(candidate));
 }
 

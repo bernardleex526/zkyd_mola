@@ -1,15 +1,22 @@
+#include <atomic>
 #include <cstdint>
 #include <pluginlib/class_list_macros.hpp>
 #include <utility>
 
 #include "zkyd_mola/core/plugin.hpp"
 #include "zkyd_mola/ros/lmr_source_plugin.hpp"
+#include "zkyd_mola/test_plugins/observability.hpp"
 
 namespace zkyd::test_plugins {
 namespace {
 
+std::atomic<int> live_plugins{0};
+
 class Lifecycle {
  public:
+  Lifecycle() { ++live_plugins; }
+  ~Lifecycle() { --live_plugins; }
+
   Status configure(const ParameterMap&) {
     configured_ = true;
     return Status::okStatus();
@@ -50,6 +57,8 @@ class Lifecycle {
 
 }  // namespace
 
+int livePluginCount() noexcept { return live_plugins.load(); }
+
 class TestSource final : public LmrSourcePlugin {
  public:
   std::uint32_t apiVersion() const override { return kPluginApiVersion; }
@@ -70,10 +79,19 @@ class TestSource final : public LmrSourcePlugin {
   FrameCallback callback_;
 };
 
-class TestDetector final : public LoopDetectorPlugin {
+class TestDetector : public LoopDetectorPlugin {
  public:
   std::uint32_t apiVersion() const override { return kPluginApiVersion; }
   Status configure(const ParameterMap& parameters) override {
+    const auto iterator = parameters.find("marker");
+    if (iterator != parameters.end()) {
+      const auto* marker = std::get_if<std::int64_t>(&iterator->second);
+      if (marker == nullptr) {
+        return Status::error(ErrorCode::InvalidConfig, "test_detector",
+                             "configure", "marker must be int64");
+      }
+      marker_ = *marker;
+    }
     return lifecycle_.configure(parameters);
   }
   Status resetSession() override { return lifecycle_.resetSession(); }
@@ -82,12 +100,17 @@ class TestDetector final : public LoopDetectorPlugin {
   ModuleHealth health() const override { return lifecycle_.health(); }
   Status addFrame(const LocalMapFrame&) override { return Status::okStatus(); }
   Result<std::vector<LoopCandidate>> detect(const LocalMapFrame&) override {
-    return Result<std::vector<LoopCandidate>>::success({});
+    LoopCandidate marker;
+    marker.descriptor_score = static_cast<double>(marker_);
+    return Result<std::vector<LoopCandidate>>::success({marker});
   }
 
  private:
   Lifecycle lifecycle_;
+  std::int64_t marker_ = 0;
 };
+
+class TestDetectorAlternate final : public TestDetector {};
 
 class TestRegistration final : public RegistrationPlugin {
  public:
@@ -187,6 +210,8 @@ class TestProjection final : public MapProjectionPlugin {
 
 PLUGINLIB_EXPORT_CLASS(zkyd::test_plugins::TestSource, zkyd::LmrSourcePlugin)
 PLUGINLIB_EXPORT_CLASS(zkyd::test_plugins::TestDetector,
+                       zkyd::LoopDetectorPlugin)
+PLUGINLIB_EXPORT_CLASS(zkyd::test_plugins::TestDetectorAlternate,
                        zkyd::LoopDetectorPlugin)
 PLUGINLIB_EXPORT_CLASS(zkyd::test_plugins::TestRegistration,
                        zkyd::RegistrationPlugin)

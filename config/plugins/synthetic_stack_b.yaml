@@ -1,0 +1,38 @@
+plugins:
+  source:
+    name: source_b
+    type: zkyd_mola_test/TestSource
+    manifest: ../../system_tests/test_plugins/metadata/source.yaml
+    required_capabilities: [local_map_frames]
+    params: {}
+  detector:
+    name: detector_b
+    type: zkyd_mola_test/TestDetectorAlternate
+    manifest: ../../system_tests/test_plugins/metadata/detector_alternate.yaml
+    required_capabilities: [loop_candidates]
+    params:
+      marker: 22
+  registration:
+    name: registration_b
+    type: zkyd_mola_test/TestRegistration
+    manifest: ../../system_tests/test_plugins/metadata/registration.yaml
+    required_capabilities: [registration]
+    params: {}
+  backend:
+    name: backend_b
+    type: zkyd_mola_test/TestBackend
+    manifest: ../../system_tests/test_plugins/metadata/backend.yaml
+    required_capabilities: [pose_graph]
+    params: {}
+  global_map:
+    name: global_map_b
+    type: zkyd_mola_test/TestGlobalMap
+    manifest: ../../system_tests/test_plugins/metadata/global_map.yaml
+    required_capabilities: [global_map]
+    params: {}
+  projection:
+    name: projection_b
+    type: zkyd_mola_test/TestProjection
+    manifest: ../../system_tests/test_plugins/metadata/projection.yaml
+    required_capabilities: [occupancy]
+    params: {}

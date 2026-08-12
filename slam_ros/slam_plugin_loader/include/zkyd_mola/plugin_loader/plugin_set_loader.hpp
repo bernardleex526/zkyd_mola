@@ -35,15 +35,26 @@ struct PluginLoaderBundle {
   MapProjectionPluginLoader projection;
 };
 
+struct LoadedPluginDiagnostic {
+  std::string role;
+  std::string instance_name;
+  std::string class_id;
+  std::string manifest_path;
+};
+
 class LoadedPluginSet {
  public:
   LoadedPluginSet(std::shared_ptr<PluginLoaderBundle> loaders,
-                  PluginInstance<LmrSourcePlugin> source, PluginSet plugins);
+                  PluginInstance<LmrSourcePlugin> source, PluginSet plugins,
+                  std::vector<LoadedPluginDiagnostic> diagnostics);
 
   const PluginInstance<LmrSourcePlugin>& source() const noexcept {
     return source_;
   }
   const PluginSet& plugins() const noexcept { return plugins_; }
+  const std::vector<LoadedPluginDiagnostic>& diagnostics() const noexcept {
+    return diagnostics_;
+  }
 
  private:
   // Declared first so it is destroyed last. pluginlib class loaders must
@@ -51,6 +62,7 @@ class LoadedPluginSet {
   std::shared_ptr<PluginLoaderBundle> loaders_;
   PluginInstance<LmrSourcePlugin> source_;
   PluginSet plugins_;
+  std::vector<LoadedPluginDiagnostic> diagnostics_;
 };
 
 class PluginSetLoader {

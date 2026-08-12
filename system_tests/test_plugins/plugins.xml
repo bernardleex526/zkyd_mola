@@ -14,6 +14,11 @@
          base_class_type="zkyd::RegistrationPlugin">
     <description>Test registration.</description>
   </class>
+  <class name="zkyd_mola_test/TestDetectorAlternate"
+         type="zkyd::test_plugins::TestDetectorAlternate"
+         base_class_type="zkyd::LoopDetectorPlugin">
+    <description>Alternate detector class for restart-switch tests.</description>
+  </class>
   <class name="zkyd_mola_test/TestBackend"
          type="zkyd::test_plugins::TestBackend"
          base_class_type="zkyd::BackendPlugin">

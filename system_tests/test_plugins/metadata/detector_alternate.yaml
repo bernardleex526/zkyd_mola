@@ -1,0 +1,9 @@
+class_id: zkyd_mola_test/TestDetectorAlternate
+base_class: zkyd::LoopDetectorPlugin
+api_version: 1
+capabilities: [loop_candidates]
+parameters:
+  marker:
+    type: int64
+    required: false
+    default: 22
