@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "zkyd_mola/engine/bounded_queue.hpp"
+#include "zkyd_mola/engine/submap_builder.hpp"
 
 namespace zkyd {
 namespace {
@@ -561,17 +562,21 @@ void Engine::processLoopQuery(LocalMapFrame frame,
         continue;
       }
 
-      LocalSubmap submap;
-      submap.anchor_keyframe_id = candidate.keyframe_id;
-      submap.member_keyframes.push_back(candidate.keyframe_id);
-      submap.points_in_anchor_frame = candidate_frame->local_cloud;
+      auto built_submap = SubmapBuilder{5}.build(candidate, frame, history);
+      if (!built_submap.ok()) {
+        std::lock_guard<std::mutex> lock(runtime_->mutex);
+        ++runtime_->metrics.loop_registration_rejected;
+        continue;
+      }
+      LocalSubmap submap = std::move(built_submap.value->submap);
+      const Pose3D initial_guess = built_submap.value->initial_guess;
 
       const std::string registration_name = plugins_.registration.name;
       const auto registration_plugin = plugins_.registration.plugin;
       auto registration_call = invokeResultWithDeadline<RegistrationResult>(
           registration_name, "align", deadline,
           [registration_plugin, registration_name, frame, submap,
-           initial_guess = candidate.initial_guess]() {
+           initial_guess]() {
             return invokeResult<RegistrationResult>(
                 registration_name, "align", [&]() {
                   return registration_plugin->align(frame, submap,
@@ -596,11 +601,19 @@ void Engine::processLoopQuery(LocalMapFrame frame,
       }
 
       const RegistrationResult& result = *registration.value;
+      const double translation_deviation =
+          (result.T_candidate_current.t - initial_guess.t).norm();
+      const double rotation_deviation =
+          result.T_candidate_current.q.angularDistance(initial_guess.q);
       const bool quality_valid =
           result.converged && std::isfinite(result.fitness) &&
           result.fitness <= config_.loop_max_fitness &&
           std::isfinite(result.overlap) &&
           result.overlap >= config_.loop_min_overlap && result.overlap <= 1.0 &&
+          std::isfinite(translation_deviation) &&
+          translation_deviation <= config_.loop_max_translation_deviation_m &&
+          std::isfinite(rotation_deviation) &&
+          rotation_deviation <= config_.loop_max_rotation_deviation_rad &&
           validatePose(result.T_candidate_current).isOk() &&
           validateInformation(result.information).isOk();
       if (!quality_valid) {

@@ -36,6 +36,10 @@ struct ScanContextDetector::Impl {
     Pose3D pose;
     std::vector<double> descriptor;
   };
+  struct Match {
+    double score = 0.0;
+    std::int64_t sector_shift = 0;
+  };
   std::map<KeyframeId, Entry> entries;
 
   std::vector<double> descriptor(const PointCloud& cloud) const {
@@ -61,9 +65,9 @@ struct ScanContextDetector::Impl {
     return result;
   }
 
-  double similarity(const std::vector<double>& first,
-                    const std::vector<double>& second) const {
-    double best = 0.0;
+  Match similarity(const std::vector<double>& first,
+                   const std::vector<double>& second) const {
+    Match best;
     for (std::int64_t shift = 0; shift < sectors; ++shift) {
       double dot = 0.0;
       double norm_first = 0.0;
@@ -80,7 +84,11 @@ struct ScanContextDetector::Impl {
         }
       }
       if (norm_first > 0.0 && norm_second > 0.0) {
-        best = std::max(best, dot / std::sqrt(norm_first * norm_second));
+        const double score = dot / std::sqrt(norm_first * norm_second);
+        if (score > best.score) {
+          best.score = score;
+          best.sector_shift = shift;
+        }
       }
     }
     return best;
@@ -199,13 +207,22 @@ Result<std::vector<LoopCandidate>> ScanContextDetector::detect(
     if (gap < static_cast<KeyframeId>(impl_->min_keyframe_gap)) {
       continue;
     }
-    const double score = impl_->similarity(query, entry.second.descriptor);
-    if (score >= impl_->score_threshold &&
-        (!best.has_value() || score > best->descriptor_score)) {
+    const Impl::Match match = impl_->similarity(query, entry.second.descriptor);
+    if (match.score >= impl_->score_threshold &&
+        (!best.has_value() || match.score > best->descriptor_score)) {
       LoopCandidate candidate;
       candidate.keyframe_id = entry.first;
-      candidate.descriptor_score = score;
-      candidate.initial_guess = frame.T_odom_base.relativeTo(entry.second.pose);
+      candidate.descriptor_score = match.score;
+      candidate.initial_guess.t =
+          frame.T_odom_base.relativeTo(entry.second.pose).t;
+      const double sector_angle =
+          2.0 * std::acos(-1.0) / static_cast<double>(impl_->sectors);
+      double yaw = static_cast<double>(match.sector_shift) * sector_angle;
+      if (yaw > std::acos(-1.0)) {
+        yaw -= 2.0 * std::acos(-1.0);
+      }
+      candidate.initial_guess.q =
+          Eigen::Quaterniond(Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()));
       best = candidate;
     }
   }

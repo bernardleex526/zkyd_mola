@@ -144,6 +144,15 @@ if(BUILD_TESTING)
       "ROS_DOMAIN_ID=91"
       "ZKYD_MOLA_SOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/../.."
   )
+
+  add_launch_test(
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../system_tests/ros/test_geometric_loop_launch.py
+    TARGET test_geometric_loop_launch
+    TIMEOUT 120
+    ENV
+      "ROS_DOMAIN_ID=95"
+      "ZKYD_MOLA_SOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/../.."
+  )
 endif()
 
 install(TARGETS slam_node_lib slam_node

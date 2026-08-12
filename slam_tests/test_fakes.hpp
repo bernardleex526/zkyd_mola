@@ -81,6 +81,9 @@ class FakeRegistration final : public RegistrationPlugin {
   Result<RegistrationResult> result =
       Result<RegistrationResult>::success(RegistrationResult{});
   std::size_t align_calls = 0;
+  LocalMapFrame last_current;
+  LocalSubmap last_candidate;
+  Pose3D last_initial_guess;
 
   std::uint32_t apiVersion() const override { return control.api_version; }
   Status configure(const ParameterMap&) override {
@@ -104,9 +107,13 @@ class FakeRegistration final : public RegistrationPlugin {
     return control.stop_status;
   }
   ModuleHealth health() const override { return control.module_health; }
-  Result<RegistrationResult> align(const LocalMapFrame&, const LocalSubmap&,
-                                   const Pose3D&) override {
+  Result<RegistrationResult> align(const LocalMapFrame& current,
+                                   const LocalSubmap& candidate,
+                                   const Pose3D& initial_guess) override {
     ++align_calls;
+    last_current = current;
+    last_candidate = candidate;
+    last_initial_guess = initial_guess;
     control.beforeCall();
     return result;
   }

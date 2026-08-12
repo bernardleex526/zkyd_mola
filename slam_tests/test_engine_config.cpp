@@ -1,10 +1,10 @@
 #include <gtest/gtest.h>
 
-#include "zkyd_mola/engine/engine_config.hpp"
-
 #include <cstdio>
 #include <fstream>
 #include <string>
+
+#include "zkyd_mola/engine/engine_config.hpp"
 
 using namespace zkyd;
 
@@ -29,6 +29,8 @@ engine:
   backend_queue_capacity: 16
   map_queue_capacity: 4
   plugin_deadline_ms: 500
+  loop_max_translation_deviation_m: 2.5
+  loop_max_rotation_deviation_rad: 0.6
 )");
 
   const Result<EngineConfig> result = loadEngineConfig(path);
@@ -40,6 +42,8 @@ engine:
   EXPECT_EQ(result.value->backend_queue_capacity, 16u);
   EXPECT_EQ(result.value->map_queue_capacity, 4u);
   EXPECT_EQ(result.value->plugin_deadline_ms, 500);
+  EXPECT_DOUBLE_EQ(result.value->loop_max_translation_deviation_m, 2.5);
+  EXPECT_DOUBLE_EQ(result.value->loop_max_rotation_deviation_rad, 0.6);
 }
 
 TEST(EngineConfig, RejectsMalformedYaml) {

@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <Eigen/Eigenvalues>
 #include <Eigen/Geometry>
 #include <algorithm>
 #include <cmath>
@@ -185,6 +186,42 @@ TEST(Open3dGicpRegistration, LowOverlapReturnsAnUnconvergedResult) {
   ASSERT_TRUE(aligned.ok()) << aligned.status.message;
   EXPECT_FALSE(aligned.value->converged);
   EXPECT_LT(aligned.value->overlap, 0.5);
+  EXPECT_TRUE(registration->stop().isOk());
+}
+
+TEST(Open3dGicpRegistration, ClampsHessianInformationToStableSpdBounds) {
+  RegistrationPluginLoader loader;
+  auto registration =
+      loadRealPlugin(loader, "zkyd_mola/Open3dGicpRegistration");
+  ASSERT_TRUE(registration);
+  ParameterMap parameters;
+  parameters["max_correspondence_distance_m"] = 0.5;
+  parameters["min_overlap"] = 0.9;
+  parameters["max_fitness"] = 0.01;
+  ASSERT_TRUE(registration->configure(parameters).isOk());
+  ASSERT_TRUE(registration->resetSession().isOk());
+  ASSERT_TRUE(registration->start().isOk());
+
+  LocalSubmap candidate;
+  candidate.points_in_anchor_frame = asymmetricCloud(31);
+  for (PointXYZI& point : candidate.points_in_anchor_frame.points) {
+    point.x *= 1000.0F;
+    point.y *= 1000.0F;
+    point.z *= 1000.0F;
+  }
+  LocalMapFrame current;
+  current.local_cloud = candidate.points_in_anchor_frame;
+
+  const auto aligned = registration->align(current, candidate, Pose3D{});
+
+  ASSERT_TRUE(aligned.ok()) << aligned.status.message;
+  ASSERT_TRUE(aligned.value->converged);
+  Eigen::SelfAdjointEigenSolver<Matrix6d> eigen_solver(
+      aligned.value->information);
+  ASSERT_EQ(eigen_solver.info(), Eigen::Success);
+  EXPECT_GE(eigen_solver.eigenvalues().minCoeff(), 1e-3 - 1e-9);
+  EXPECT_LE(eigen_solver.eigenvalues().maxCoeff(), 1e6 + 1e-6);
+  EXPECT_TRUE(validateInformation(aligned.value->information).isOk());
   EXPECT_TRUE(registration->stop().isOk());
 }
 

@@ -1,11 +1,11 @@
 #pragma once
 
-#include "zkyd_mola/core/status.hpp"
-#include "zkyd_mola/core/types.hpp"
-
 #include <cstddef>
 #include <cstdint>
 #include <string>
+
+#include "zkyd_mola/core/status.hpp"
+#include "zkyd_mola/core/types.hpp"
 
 namespace zkyd {
 
@@ -17,6 +17,8 @@ struct EngineConfig {
   std::int64_t plugin_deadline_ms = 1000;
   double loop_max_fitness = 1.0;
   double loop_min_overlap = 0.1;
+  double loop_max_translation_deviation_m = 3.0;
+  double loop_max_rotation_deviation_rad = 0.75;
 };
 
 Status validateEngineConfig(const EngineConfig& config);

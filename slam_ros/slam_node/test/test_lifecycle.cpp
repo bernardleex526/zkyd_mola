@@ -157,4 +157,26 @@ TEST_F(SlamLifecycleNodeTest, InvalidEngineConfigFailsBeforePluginLoading) {
   EXPECT_TRUE(zkyd::test_plugins::lifecycleEvents().empty());
 }
 
+TEST_F(SlamLifecycleNodeTest,
+       InvalidLoopMotionThresholdFailsBeforePluginLoading) {
+  auto options = validOptions();
+  auto overrides = options.parameter_overrides();
+  overrides.emplace_back("loop_max_rotation_deviation_rad", -0.1);
+  options.parameter_overrides(overrides);
+  auto node = std::make_shared<zkyd::slam_node::SlamLifecycleNode>(options);
+  ASSERT_DOUBLE_EQ(
+      node->get_parameter("loop_max_rotation_deviation_rad").as_double(), -0.1);
+  zkyd::EngineConfig engine_config;
+  engine_config.loop_max_rotation_deviation_rad = -0.1;
+  ASSERT_FALSE(zkyd::validateEngineConfig(engine_config).isOk());
+
+  CallbackReturn callback_return = CallbackReturn::SUCCESS;
+  const auto& state = node->configure(callback_return);
+
+  EXPECT_EQ(callback_return, CallbackReturn::FAILURE);
+  EXPECT_EQ(state.id(), lifecycle_msgs::msg::State::PRIMARY_STATE_UNCONFIGURED);
+  EXPECT_EQ(zkyd::test_plugins::livePluginCount(), 0);
+  EXPECT_TRUE(zkyd::test_plugins::lifecycleEvents().empty());
+}
+
 }  // namespace

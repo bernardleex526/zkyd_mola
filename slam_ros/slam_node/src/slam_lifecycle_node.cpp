@@ -62,10 +62,17 @@ bool isProtectedParameter(const std::string& name) {
       name.rfind("plugins.", 0) == 0) {
     return true;
   }
-  static const std::array<const char*, 8> engine_parameters{
-      "max_lateness_ms",    "loop_queue_capacity",   "backend_queue_capacity",
-      "map_queue_capacity", "plugin_deadline_ms",    "loop_max_fitness",
-      "loop_min_overlap",   "optimization_period_ms"};
+  static const std::array<const char*, 10> engine_parameters{
+      "max_lateness_ms",
+      "loop_queue_capacity",
+      "backend_queue_capacity",
+      "map_queue_capacity",
+      "plugin_deadline_ms",
+      "loop_max_fitness",
+      "loop_min_overlap",
+      "loop_max_translation_deviation_m",
+      "loop_max_rotation_deviation_rad",
+      "optimization_period_ms"};
   for (const char* parameter : engine_parameters) {
     if (name == parameter) return true;
   }
@@ -101,6 +108,8 @@ SlamLifecycleNode::SlamLifecycleNode(const rclcpp::NodeOptions& options)
   declareUnlessPresent(*this, "optimization_period_ms", std::int64_t{1000});
   declareUnlessPresent(*this, "loop_max_fitness", 1.0);
   declareUnlessPresent(*this, "loop_min_overlap", 0.1);
+  declareUnlessPresent(*this, "loop_max_translation_deviation_m", 3.0);
+  declareUnlessPresent(*this, "loop_max_rotation_deviation_rad", 0.75);
 
   for (const char* role : {"source", "detector", "registration", "backend",
                            "global_map", "projection"}) {
@@ -300,6 +309,10 @@ SlamLifecycleNode::readRuntimeConfiguration() const {
         get_parameter("loop_max_fitness").as_double();
     result.engine.loop_min_overlap =
         get_parameter("loop_min_overlap").as_double();
+    result.engine.loop_max_translation_deviation_m =
+        get_parameter("loop_max_translation_deviation_m").as_double();
+    result.engine.loop_max_rotation_deviation_rad =
+        get_parameter("loop_max_rotation_deviation_rad").as_double();
     if (const Status status = validateEngineConfig(result.engine);
         !status.isOk()) {
       return Result<RuntimeConfiguration>::failure(status);

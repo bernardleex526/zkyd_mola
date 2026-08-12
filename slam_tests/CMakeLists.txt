@@ -13,6 +13,7 @@ set(ZKYD_CORE_TEST_SOURCES
   test_reorder_buffer.cpp
   test_engine_ordering.cpp
   test_global_map_rebuild.cpp
+  test_submap_builder.cpp
   test_loop_pipeline.cpp
   test_failure_isolation.cpp
 )

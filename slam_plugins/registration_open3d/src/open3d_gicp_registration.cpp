@@ -4,6 +4,8 @@
 #include <open3d/pipelines/registration/GeneralizedICP.h>
 #include <open3d/pipelines/registration/Registration.h>
 
+#include <Eigen/Eigenvalues>
+
 #ifdef ZKYD_ENABLE_PLUGINLIB_EXPORT
 #include <pluginlib/class_list_macros.hpp>
 #endif
@@ -30,6 +32,29 @@ open3d::geometry::PointCloud toOpen3d(const PointCloud& cloud) {
     converted.points_.emplace_back(point.x, point.y, point.z);
   }
   return converted;
+}
+
+bool stabilizeInformation(Matrix6d& information) {
+  constexpr double kMinimumEigenvalue = 1e-3;
+  constexpr double kMaximumEigenvalue = 1e6;
+  information = 0.5 * (information + information.transpose());
+  if (!information.allFinite()) {
+    return false;
+  }
+  Eigen::SelfAdjointEigenSolver<Matrix6d> eigen_solver(information);
+  if (eigen_solver.info() != Eigen::Success ||
+      !eigen_solver.eigenvalues().allFinite() ||
+      !eigen_solver.eigenvectors().allFinite()) {
+    return false;
+  }
+  const Eigen::Matrix<double, 6, 1> eigenvalues =
+      eigen_solver.eigenvalues()
+          .cwiseMax(kMinimumEigenvalue)
+          .cwiseMin(kMaximumEigenvalue);
+  information = eigen_solver.eigenvectors() * eigenvalues.asDiagonal() *
+                eigen_solver.eigenvectors().transpose();
+  information = 0.5 * (information + information.transpose());
+  return validateInformation(information).isOk();
 }
 
 }  // namespace
@@ -197,9 +222,10 @@ Result<RegistrationResult> Open3dGicpRegistration::align(
           open3d::pipelines::registration::GetInformationMatrixFromPointClouds(
               source, target, impl_->max_correspondence_distance_m,
               result.transformation_);
-      converted.information =
-          0.5 * (converted.information + converted.information.transpose());
-      converted.information.diagonal().array() += 1e-6;
+      if (!stabilizeInformation(converted.information)) {
+        converted.converged = false;
+        converted.information = Matrix6d::Identity();
+      }
     } else {
       converted.information = Matrix6d::Identity();
     }

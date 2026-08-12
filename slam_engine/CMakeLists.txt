@@ -21,6 +21,7 @@ add_library(slam_engine STATIC
   src/engine.cpp
   src/engine_config.cpp
   src/reorder_buffer.cpp
+  src/submap_builder.cpp
 )
 add_library(zkyd_mola::slam_engine ALIAS slam_engine)
 set_target_properties(slam_engine PROPERTIES POSITION_INDEPENDENT_CODE ON)
