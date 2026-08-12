@@ -447,7 +447,6 @@ Status Engine::commitFrames(const std::vector<LocalMapFrame>& frames) {
     committed_frames_.push_back(frame);
     {
       std::lock_guard<std::mutex> lock(runtime_->mutex);
-      runtime_->output.committed_frames.push_back(frame);
       runtime_->output.graph_dirty = true;
     }
     scheduleLoopQuery(frame);
@@ -959,6 +958,7 @@ Status Engine::optimizeAndRebuild() {
     runtime_->output.trajectory = std::move(*trajectory.value);
     runtime_->output.map = std::move(*map.value);
     runtime_->output.occupancy = std::move(*occupancy.value);
+    runtime_->output.committed_frames = committed_frames_;
     runtime_->output.session_state = session_state_;
     runtime_->output.graph_dirty = false;
   }
@@ -1008,6 +1008,40 @@ Status Engine::deactivate() {
 
   state_ = first_error.isOk() ? EngineState::Inactive : EngineState::Error;
   return first_error;
+}
+
+Status Engine::resetSession() {
+  if (state_ != EngineState::Inactive) {
+    return invalidState("resetSession");
+  }
+
+  Status first_error = resetSlot(plugins_.loop_detector);
+  const auto reset = [&first_error](const auto& instance) {
+    const Status status = resetSlot(instance);
+    if (first_error.isOk() && !status.isOk()) first_error = status;
+  };
+  reset(plugins_.registration);
+  reset(plugins_.backend);
+  reset(plugins_.global_map);
+  reset(plugins_.projection);
+  if (!first_error.isOk()) return first_error;
+
+  session_state_ = SessionState{};
+  reorder_buffer_.reset(config_.max_lateness_ns);
+  previous_committed_frame_.reset();
+  committed_frames_.clear();
+  {
+    std::lock_guard<std::mutex> lock(runtime_->mutex);
+    runtime_->metrics = EngineMetrics{};
+    runtime_->output = EngineOutputSnapshot{};
+    runtime_->pending_loop_constraints.clear();
+    runtime_->timed_out_calls.clear();
+    runtime_->unrecoverable_timeout = false;
+    runtime_->timed_out_module.clear();
+    runtime_->lifecycle_stopped = false;
+    runtime_->loop_outstanding = 0;
+  }
+  return Status::okStatus();
 }
 
 Status Engine::finalize() {

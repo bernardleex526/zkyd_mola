@@ -7,6 +7,8 @@ find_package(diagnostic_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(lifecycle_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
+find_package(nlohmann_json REQUIRED)
+find_package(OpenSSL REQUIRED)
 find_package(rcl_interfaces REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_lifecycle REQUIRED)
@@ -15,6 +17,7 @@ find_package(slam_interfaces REQUIRED)
 find_package(tf2_msgs REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(visualization_msgs REQUIRED)
+find_package(yaml-cpp REQUIRED)
 find_package(slam_core_api CONFIG REQUIRED)
 find_package(slam_engine CONFIG REQUIRED)
 find_package(slam_plugin_loader REQUIRED)
@@ -22,6 +25,7 @@ find_package(slam_ros_api REQUIRED)
 
 add_library(slam_node_lib SHARED
   src/diagnostics_publisher.cpp
+  src/map_io.cpp
   src/output_publishers.cpp
   src/ros_conversions.cpp
   src/slam_lifecycle_node.cpp
@@ -34,6 +38,9 @@ target_include_directories(slam_node_lib PUBLIC
   $<INSTALL_INTERFACE:include>
 )
 target_link_libraries(slam_node_lib
+  nlohmann_json::nlohmann_json
+  OpenSSL::Crypto
+  yaml-cpp
   zkyd_mola::slam_core_api
   zkyd_mola::slam_engine
   slam_plugin_loader::slam_plugin_loader
@@ -105,6 +112,10 @@ if(BUILD_TESTING)
     tf2_msgs
   )
 
+  ament_add_gtest(test_map_io test/test_map_io.cpp)
+  target_compile_features(test_map_io PRIVATE cxx_std_17)
+  target_link_libraries(test_map_io slam_node_lib)
+
   ament_add_pytest_test(test_tf_authority
     ${CMAKE_CURRENT_SOURCE_DIR}/../../system_tests/ros/test_tf_authority.py
     TIMEOUT 60
@@ -123,6 +134,14 @@ if(BUILD_TESTING)
     TIMEOUT 90
     ENV
       "ROS_DOMAIN_ID=89"
+      "ZKYD_MOLA_SOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/../.."
+  )
+
+  add_launch_test(test/test_map_services_launch.py
+    TARGET test_map_services_launch
+    TIMEOUT 120
+    ENV
+      "ROS_DOMAIN_ID=91"
       "ZKYD_MOLA_SOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/../.."
   )
 endif()
@@ -145,6 +164,8 @@ ament_export_dependencies(
   geometry_msgs
   lifecycle_msgs
   nav_msgs
+  nlohmann_json
+  OpenSSL
   rcl_interfaces
   rclcpp
   rclcpp_lifecycle
@@ -153,6 +174,7 @@ ament_export_dependencies(
   tf2_msgs
   tf2_ros
   visualization_msgs
+  yaml-cpp
   slam_core_api
   slam_engine
   slam_plugin_loader

@@ -1,10 +1,10 @@
 #include <gtest/gtest.h>
 
-#include "test_fakes.hpp"
-#include "zkyd_mola/engine/engine.hpp"
-
 #include <memory>
 #include <string>
+
+#include "test_fakes.hpp"
+#include "zkyd_mola/engine/engine.hpp"
 
 using namespace zkyd;
 using namespace zkyd::test;
@@ -17,8 +17,7 @@ struct PluginFixture {
   std::shared_ptr<FakeRegistration> registration =
       std::make_shared<FakeRegistration>();
   std::shared_ptr<FakeBackend> backend = std::make_shared<FakeBackend>();
-  std::shared_ptr<FakeGlobalMap> global_map =
-      std::make_shared<FakeGlobalMap>();
+  std::shared_ptr<FakeGlobalMap> global_map = std::make_shared<FakeGlobalMap>();
   std::shared_ptr<FakeMapProjection> projection =
       std::make_shared<FakeMapProjection>();
 
@@ -97,10 +96,34 @@ TEST(EngineLifecycle, NewActivationResetsSessionStateAndPluginData) {
   EXPECT_EQ(plugins.detector->control.reset_calls, 2u);
 }
 
+TEST(EngineLifecycle, InactiveResetClearsSessionAndRejectsActiveReset) {
+  Engine engine;
+  PluginFixture plugins;
+  ASSERT_TRUE(engine.configure(EngineConfig{}, plugins.set()).isOk());
+  ASSERT_TRUE(engine.activate().isOk());
+  ASSERT_TRUE(engine.feed(validFrame()).isOk());
+  EXPECT_EQ(engine.resetSession().code, ErrorCode::InvalidState);
+  ASSERT_TRUE(engine.deactivate().isOk());
+
+  ASSERT_TRUE(engine.resetSession().isOk());
+
+  EXPECT_EQ(engine.state(), EngineState::Inactive);
+  EXPECT_EQ(engine.sessionState().accepted_frames, 0U);
+  const EngineOutputSnapshot snapshot = engine.outputSnapshot();
+  EXPECT_EQ(snapshot.session_state.accepted_frames, 0U);
+  EXPECT_TRUE(snapshot.committed_frames.empty());
+  EXPECT_FALSE(snapshot.trajectory.has_value());
+  EXPECT_FALSE(snapshot.map.has_value());
+  EXPECT_FALSE(snapshot.occupancy.has_value());
+  EXPECT_EQ(plugins.detector->control.reset_calls, 2U);
+  EXPECT_EQ(plugins.backend->control.reset_calls, 2U);
+}
+
 TEST(EngineLifecycle, FailedReconfigurationKeepsPreviousPluginSet) {
   Engine engine;
   PluginFixture original;
-  ASSERT_TRUE(engine.configure(EngineConfig{}, original.set("original")).isOk());
+  ASSERT_TRUE(
+      engine.configure(EngineConfig{}, original.set("original")).isOk());
 
   PluginFixture rejected;
   rejected.registration->control.configure_status = Status::error(

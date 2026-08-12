@@ -9,6 +9,7 @@
 #include <lifecycle_msgs/msg/state.hpp>
 #include <limits>
 #include <map>
+#include <memory>
 #include <rclcpp/exceptions/exceptions.hpp>
 #include <string>
 #include <utility>
@@ -75,6 +76,13 @@ void preserveFirstError(Status& first_error, const Status& candidate) {
   if (first_error.isOk() && !candidate.isOk()) first_error = candidate;
 }
 
+template <typename Response>
+void setServiceResponse(const Status& status, Response& response) {
+  response.success = status.isOk();
+  response.error_code = static_cast<std::uint16_t>(status.code);
+  response.message = status.isOk() ? "ok" : status.message;
+}
+
 }  // namespace
 
 SlamLifecycleNode::SlamLifecycleNode(const rclcpp::NodeOptions& options)
@@ -111,6 +119,24 @@ SlamLifecycleNode::SlamLifecycleNode(const rclcpp::NodeOptions& options)
   output_publishers_ = std::make_unique<OutputPublishers>(*this);
   tf_publisher_ = std::make_unique<TfPublisher>(*this);
   diagnostics_publisher_ = std::make_unique<DiagnosticsPublisher>(*this);
+  save_map_service_ = create_service<slam_interfaces::srv::SaveMap>(
+      "/slam/save_map",
+      [this](slam_interfaces::srv::SaveMap::Request::SharedPtr request,
+             slam_interfaces::srv::SaveMap::Response::SharedPtr response) {
+        handleSaveMap(std::move(request), std::move(response));
+      });
+  load_map_service_ = create_service<slam_interfaces::srv::LoadMap>(
+      "/slam/load_map",
+      [this](slam_interfaces::srv::LoadMap::Request::SharedPtr request,
+             slam_interfaces::srv::LoadMap::Response::SharedPtr response) {
+        handleLoadMap(std::move(request), std::move(response));
+      });
+  reset_session_service_ = create_service<slam_interfaces::srv::ResetSession>(
+      "/slam/reset_session",
+      [this](slam_interfaces::srv::ResetSession::Request::SharedPtr request,
+             slam_interfaces::srv::ResetSession::Response::SharedPtr response) {
+        handleResetSession(std::move(request), std::move(response));
+      });
 }
 
 SlamLifecycleNode::~SlamLifecycleNode() noexcept {
@@ -413,6 +439,14 @@ SlamLifecycleNode::CallbackReturn SlamLifecycleNode::on_configure(
       configuration.value->plugins.global_map.class_id,
       configuration.value->plugins.projection.class_id,
   };
+  parameter_summary_.clear();
+  auto parameter_names = list_parameters({}, 0).names;
+  std::sort(parameter_names.begin(), parameter_names.end());
+  parameter_summary_.reserve(parameter_names.size());
+  for (const std::string& parameter_name : parameter_names) {
+    parameter_summary_.emplace_back(
+        parameter_name, get_parameter(parameter_name).value_to_string());
+  }
   engine_ = std::move(candidate_engine);
   loaded_plugins_.emplace(std::move(candidate_plugins));
   output_timer_ = create_wall_timer(std::chrono::milliseconds(100),
@@ -437,6 +471,7 @@ SlamLifecycleNode::CallbackReturn SlamLifecycleNode::on_activate(
     last_optimization_ =
         std::chrono::steady_clock::now() - optimization_period_;
     output_timer_->reset();
+    publishRuntimeOutputs(false);
     accepting_frames_.store(true, std::memory_order_release);
     status = invokeSource(source, "start",
                           [](auto& plugin) { return plugin.start(); });
@@ -541,6 +576,8 @@ Status SlamLifecycleNode::teardownRuntime(bool stop_active) noexcept {
     loaded_plugins_.reset();
     output_timer_.reset();
     plugin_class_ids_ = PluginClassIds{};
+    parameter_summary_.clear();
+    loaded_map_archive_.reset();
   } catch (const std::exception& exception) {
     preserveFirstError(first_error,
                        Status::error(ErrorCode::InternalError, "slam_node",
@@ -593,6 +630,136 @@ void SlamLifecycleNode::acceptFrame(LocalMapFrame frame) noexcept {
   }
 }
 
+Result<MapArchive> SlamLifecycleNode::archiveForPersistence() const {
+  if (!engine_) {
+    return Result<MapArchive>::failure(
+        Status::error(ErrorCode::InvalidState, "slam_node", "saveMap",
+                      "SLAM must be configured before saving a map"));
+  }
+  if (operating_mode_ == OperatingMode::Localization &&
+      loaded_map_archive_.has_value()) {
+    return Result<MapArchive>::success(*loaded_map_archive_);
+  }
+  const EngineOutputSnapshot snapshot = engine_->outputSnapshot();
+  if (snapshot.trajectory.has_value() && snapshot.map.has_value() &&
+      snapshot.occupancy.has_value()) {
+    MapArchive archive;
+    archive.snapshot = snapshot;
+    archive.provenance.frames = frame_names_;
+    archive.provenance.plugins = plugin_class_ids_;
+    archive.provenance.parameter_summary = parameter_summary_;
+    return Result<MapArchive>::success(std::move(archive));
+  }
+  if (loaded_map_archive_.has_value()) {
+    return Result<MapArchive>::success(*loaded_map_archive_);
+  }
+  return Result<MapArchive>::failure(
+      Status::error(ErrorCode::InvalidData, "slam_node", "saveMap",
+                    "no revision-consistent trajectory and map are available"));
+}
+
+EngineOutputSnapshot SlamLifecycleNode::publicationSnapshot() const {
+  if (!engine_) return {};
+  EngineOutputSnapshot snapshot = engine_->outputSnapshot();
+  if (operating_mode_ == OperatingMode::Localization &&
+      loaded_map_archive_.has_value()) {
+    snapshot = loaded_map_archive_->snapshot;
+  }
+  return snapshot;
+}
+
+void SlamLifecycleNode::handleSaveMap(
+    const slam_interfaces::srv::SaveMap::Request::SharedPtr request,
+    slam_interfaces::srv::SaveMap::Response::SharedPtr response) noexcept {
+  Status status;
+  try {
+    auto archive = archiveForPersistence();
+    status = archive.ok()
+                 ? saveMapArchive(request->absolute_path, *archive.value)
+                 : archive.status;
+  } catch (const std::exception& exception) {
+    status = Status::error(ErrorCode::InternalError, "slam_node", "saveMap",
+                           exception.what());
+  } catch (...) {
+    status = Status::error(ErrorCode::InternalError, "slam_node", "saveMap",
+                           "unknown exception");
+  }
+  setServiceResponse(status, *response);
+}
+
+void SlamLifecycleNode::handleLoadMap(
+    const slam_interfaces::srv::LoadMap::Request::SharedPtr request,
+    slam_interfaces::srv::LoadMap::Response::SharedPtr response) noexcept {
+  Status status = Status::okStatus();
+  try {
+    if (!engine_ || !loaded_plugins_ ||
+        get_current_state().id() !=
+            lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE) {
+      status = Status::error(
+          ErrorCode::InvalidState, "slam_node", "loadMap",
+          "map loading is allowed only while configured and inactive");
+    } else if (operating_mode_ != OperatingMode::Localization) {
+      status = Status::error(ErrorCode::InvalidState, "slam_node", "loadMap",
+                             "map loading requires localization mode");
+    } else {
+      auto archive = loadMapArchive(request->absolute_path);
+      if (!archive.ok()) {
+        status = archive.status;
+      } else if (archive.value->provenance.frames.map != frame_names_.map ||
+                 archive.value->provenance.frames.odom != frame_names_.odom ||
+                 archive.value->provenance.frames.base != frame_names_.base) {
+        status = Status::error(
+            ErrorCode::InvalidData, "slam_node", "loadMap",
+            "archive canonical frames do not match the configured frames");
+      } else {
+        status =
+            invokeSource(loaded_plugins_->source(), "resetSession",
+                         [](auto& plugin) { return plugin.resetSession(); });
+        if (status.isOk()) status = engine_->resetSession();
+        if (status.isOk()) {
+          loaded_map_archive_ = std::move(*archive.value);
+        }
+      }
+    }
+  } catch (const std::exception& exception) {
+    status = Status::error(ErrorCode::InternalError, "slam_node", "loadMap",
+                           exception.what());
+  } catch (...) {
+    status = Status::error(ErrorCode::InternalError, "slam_node", "loadMap",
+                           "unknown exception");
+  }
+  setServiceResponse(status, *response);
+}
+
+void SlamLifecycleNode::handleResetSession(
+    const slam_interfaces::srv::ResetSession::Request::SharedPtr request,
+    slam_interfaces::srv::ResetSession::Response::SharedPtr response) noexcept {
+  Status status = Status::okStatus();
+  try {
+    if (!engine_ || !loaded_plugins_ ||
+        get_current_state().id() !=
+            lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE) {
+      status = Status::error(
+          ErrorCode::InvalidState, "slam_node", "resetSession",
+          "session reset is allowed only while configured and inactive");
+    } else {
+      status = invokeSource(loaded_plugins_->source(), "resetSession",
+                            [](auto& plugin) { return plugin.resetSession(); });
+      if (status.isOk()) status = engine_->resetSession();
+      if (status.isOk() && !request->preserve_loaded_map) {
+        loaded_map_archive_.reset();
+      }
+    }
+  } catch (const std::exception& exception) {
+    status = Status::error(ErrorCode::InternalError, "slam_node",
+                           "resetSession", exception.what());
+  } catch (...) {
+    status = Status::error(ErrorCode::InternalError, "slam_node",
+                           "resetSession", "unknown exception");
+  }
+  setServiceResponse(status, *response);
+}
+
 DiagnosticsInput SlamLifecycleNode::diagnosticsInput(
     const EngineOutputSnapshot& snapshot, const rclcpp::Time& now) noexcept {
   DiagnosticsInput input;
@@ -636,17 +803,18 @@ void SlamLifecycleNode::publishRuntimeOutputs(
     return;
   }
   try {
-    EngineOutputSnapshot snapshot = engine_->outputSnapshot();
+    EngineOutputSnapshot live_snapshot = engine_->outputSnapshot();
+    EngineOutputSnapshot snapshot = publicationSnapshot();
     const auto steady_now = std::chrono::steady_clock::now();
     if (allow_optimization && engine_->state() == EngineState::Active &&
-        snapshot.graph_dirty &&
+        live_snapshot.graph_dirty &&
         steady_now - last_optimization_ >= optimization_period_) {
       const Status optimized = engine_->optimizeAndRebuild();
       last_optimization_ = steady_now;
       if (!optimized.isOk()) {
         logFailure(optimized, "periodic optimize");
       }
-      snapshot = engine_->outputSnapshot();
+      snapshot = publicationSnapshot();
     }
 
     const rclcpp::Time now = get_clock()->now();

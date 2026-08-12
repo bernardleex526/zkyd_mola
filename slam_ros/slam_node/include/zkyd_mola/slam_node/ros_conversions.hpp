@@ -24,6 +24,15 @@ struct FrameNames {
   std::string imu = "imu_link";
 };
 
+struct PluginClassIds {
+  std::string source;
+  std::string detector;
+  std::string registration;
+  std::string backend;
+  std::string global_map;
+  std::string projection;
+};
+
 struct RosOutputBatch {
   RevisionId trajectory_revision = 0;
   RevisionId map_revision = 0;

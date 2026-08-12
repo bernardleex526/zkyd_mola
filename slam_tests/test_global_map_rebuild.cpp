@@ -189,6 +189,13 @@ TEST(GlobalMapRebuild, EnginePublishesOneAtomicSnapshotPerRevision) {
   EXPECT_EQ(fixture.projection->project_calls, 1U);
   EXPECT_EQ(fixture.projection->last_map.revision_id, 7U);
 
+  ASSERT_TRUE(engine.feed(frame(2, 2.0, 0.5F)).isOk());
+  ASSERT_TRUE(engine.flush().isOk());
+  const EngineOutputSnapshot pending = engine.outputSnapshot();
+  EXPECT_TRUE(pending.graph_dirty);
+  EXPECT_EQ(pending.trajectory->revision_id, 7U);
+  EXPECT_EQ(pending.committed_frames.size(), 1U);
+
   ASSERT_TRUE(engine.optimizeAndRebuild().isOk());
   EXPECT_EQ(fixture.global_map->rebuild_calls, 1U);
   EXPECT_EQ(fixture.projection->project_calls, 1U);

@@ -61,6 +61,7 @@ class Engine {
   Status flush();
   Status optimizeAndRebuild();
   Status deactivate();
+  Status resetSession();
   Status finalize();
 
   EngineState state() const noexcept { return state_; }

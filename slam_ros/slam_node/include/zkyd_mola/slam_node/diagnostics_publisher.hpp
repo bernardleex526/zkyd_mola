@@ -14,15 +14,6 @@
 
 namespace zkyd::slam_node {
 
-struct PluginClassIds {
-  std::string source;
-  std::string detector;
-  std::string registration;
-  std::string backend;
-  std::string global_map;
-  std::string projection;
-};
-
 struct DiagnosticsInput {
   std::uint8_t mode = slam_interfaces::msg::SystemStatus::MODE_MAPPING;
   std::uint8_t lifecycle_state = 0;
