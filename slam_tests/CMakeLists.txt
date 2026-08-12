@@ -29,12 +29,15 @@ add_executable(slam_modular_core_tests
   test_gtsam_backend_contract.cpp
   test_gtsam_loop_closure.cpp
   test_global_map_rebuild.cpp
+  test_loop_pipeline.cpp
+  test_failure_isolation.cpp
 )
 target_link_libraries(slam_modular_core_tests PRIVATE
   slam_core_api
   slam_engine
   backend_gtsam
   map_voxel
+  detector_scancontext
   GTest::gtest_main
 )
 target_compile_definitions(slam_modular_core_tests PRIVATE

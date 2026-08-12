@@ -15,6 +15,8 @@ struct EngineConfig {
   std::size_t backend_queue_capacity = 64;
   std::size_t map_queue_capacity = 4;
   std::int64_t plugin_deadline_ms = 1000;
+  double loop_max_fitness = 1.0;
+  double loop_min_overlap = 0.1;
 };
 
 Status validateEngineConfig(const EngineConfig& config);

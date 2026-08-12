@@ -3,6 +3,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include <limits>
+#include <cmath>
 #include <string>
 
 namespace zkyd {
@@ -33,6 +34,12 @@ Status validateEngineConfig(const EngineConfig& config) {
   if (config.plugin_deadline_ms <= 0) {
     return invalidConfig("plugin_deadline_ms must be positive");
   }
+  if (!std::isfinite(config.loop_max_fitness) ||
+      config.loop_max_fitness < 0.0 ||
+      !std::isfinite(config.loop_min_overlap) ||
+      config.loop_min_overlap < 0.0 || config.loop_min_overlap > 1.0) {
+    return invalidConfig("loop registration thresholds are invalid");
+  }
   return Status::okStatus();
 }
 
@@ -60,6 +67,8 @@ Result<EngineConfig> loadEngineConfig(const std::string& yaml_path) {
                   config.backend_queue_capacity);
     readIfPresent(engine, "map_queue_capacity", config.map_queue_capacity);
     readIfPresent(engine, "plugin_deadline_ms", config.plugin_deadline_ms);
+    readIfPresent(engine, "loop_max_fitness", config.loop_max_fitness);
+    readIfPresent(engine, "loop_min_overlap", config.loop_min_overlap);
 
     if (const Status status = validateEngineConfig(config); !status.isOk()) {
       return Result<EngineConfig>::failure(status);
