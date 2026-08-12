@@ -35,8 +35,7 @@ struct ScanContextDetector::Impl {
   std::map<KeyframeId, Entry> entries;
 
   std::vector<double> descriptor(const PointCloud& cloud) const {
-    std::vector<double> result(
-        static_cast<std::size_t>(rings * sectors), 0.0);
+    std::vector<double> result(static_cast<std::size_t>(rings * sectors), 0.0);
     const double pi = std::acos(-1.0);
     for (const PointXYZI& point : cloud.points) {
       const double radius = std::hypot(point.x, point.y);
@@ -44,12 +43,13 @@ struct ScanContextDetector::Impl {
         continue;
       }
       const auto ring = std::min<std::int64_t>(
-          rings - 1,
-          static_cast<std::int64_t>(radius / max_radius_m * rings));
+          rings - 1, static_cast<std::int64_t>(radius / max_radius_m * rings));
       const double angle = std::atan2(point.y, point.x);
-      const auto sector = std::min<std::int64_t>(
-          sectors - 1,
-          static_cast<std::int64_t>((angle + pi) / (2.0 * pi) * sectors));
+      const double continuous_sector =
+          (angle + pi) / (2.0 * pi) * static_cast<double>(sectors);
+      const auto sector =
+          static_cast<std::int64_t>(std::floor(continuous_sector + 1e-6)) %
+          sectors;
       const std::size_t index =
           static_cast<std::size_t>(ring * sectors + sector);
       result[index] = std::max(result[index], static_cast<double>(point.z));
@@ -76,8 +76,7 @@ struct ScanContextDetector::Impl {
         }
       }
       if (norm_first > 0.0 && norm_second > 0.0) {
-        best = std::max(best,
-                        dot / std::sqrt(norm_first * norm_second));
+        best = std::max(best, dot / std::sqrt(norm_first * norm_second));
       }
     }
     return best;
@@ -117,8 +116,7 @@ Status ScanContextDetector::configure(const ParameterMap& parameters) {
       !read_double("score_threshold", candidate.score_threshold) ||
       candidate.rings <= 0 || candidate.sectors <= 0 ||
       candidate.min_keyframe_gap < 0 ||
-      !std::isfinite(candidate.max_radius_m) ||
-      candidate.max_radius_m <= 0.0 ||
+      !std::isfinite(candidate.max_radius_m) || candidate.max_radius_m <= 0.0 ||
       !std::isfinite(candidate.score_threshold) ||
       candidate.score_threshold < 0.0 || candidate.score_threshold > 1.0) {
     return error(ErrorCode::InvalidConfig, "configure",
@@ -151,8 +149,7 @@ Status ScanContextDetector::start() {
 
 Status ScanContextDetector::stop() {
   if (!impl_->active) {
-    return error(ErrorCode::InvalidState, "stop",
-                 "detector is not active");
+    return error(ErrorCode::InvalidState, "stop", "detector is not active");
   }
   impl_->active = false;
   return Status::okStatus();
@@ -164,15 +161,13 @@ ModuleHealth ScanContextDetector::health() const {
 
 Status ScanContextDetector::addFrame(const LocalMapFrame& frame) {
   if (!impl_->active) {
-    return error(ErrorCode::InvalidState, "addFrame",
-                 "detector is not active");
+    return error(ErrorCode::InvalidState, "addFrame", "detector is not active");
   }
   if (const Status status = validateLocalMapFrame(frame); !status.isOk()) {
     return error(status.code, "addFrame", status.message);
   }
   if (impl_->entries.count(frame.keyframe_id) != 0U) {
-    return error(ErrorCode::InvalidData, "addFrame",
-                 "duplicate keyframe id");
+    return error(ErrorCode::InvalidData, "addFrame", "duplicate keyframe id");
   }
   impl_->entries.emplace(
       frame.keyframe_id,
@@ -183,8 +178,8 @@ Status ScanContextDetector::addFrame(const LocalMapFrame& frame) {
 Result<std::vector<LoopCandidate>> ScanContextDetector::detect(
     const LocalMapFrame& frame) {
   if (!impl_->active) {
-    return Result<std::vector<LoopCandidate>>::failure(error(
-        ErrorCode::InvalidState, "detect", "detector is not active"));
+    return Result<std::vector<LoopCandidate>>::failure(
+        error(ErrorCode::InvalidState, "detect", "detector is not active"));
   }
   if (const Status status = validateLocalMapFrame(frame); !status.isOk()) {
     return Result<std::vector<LoopCandidate>>::failure(
@@ -206,8 +201,7 @@ Result<std::vector<LoopCandidate>> ScanContextDetector::detect(
       LoopCandidate candidate;
       candidate.keyframe_id = entry.first;
       candidate.descriptor_score = score;
-      candidate.initial_guess =
-          frame.T_odom_base.relativeTo(entry.second.pose);
+      candidate.initial_guess = frame.T_odom_base.relativeTo(entry.second.pose);
       best = candidate;
     }
   }

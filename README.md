@@ -1,44 +1,46 @@
 # zkyd_mola
 
-借鉴 MOLA 核心思想的模块化 SLAM 编排框架（Phase 0-1：核心库骨架）。
-架构设计与 MOLA 解剖笔记见 `docs/`。
+面向 X30 + MID360、M20 腿轮机器人探索方案的模块化 SLAM/导航系统。架构借鉴 MOLA 的解耦思想，但代码、接口和调度器均在本仓库独立实现。
 
-## 构建与测试（WSL）
+当前状态：**Phase A（核心正确性）已完成并通过验收**。纯 C++ 核心已经具备稳定数据契约、事务生命周期、水位线乱序处理、GTSAM 后端、ScanContext 候选检测、优化轨迹驱动的体素地图，以及有界队列和故障隔离。验收证据见 [`docs/validation/phase-a-report.md`](docs/validation/phase-a-report.md)。
 
-```bash
-sudo apt install -y libeigen3-dev libyaml-cpp-dev libgtsam-dev
-cd /mnt/d/slam/zkyd_mola
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j$(nproc)
-ctest --test-dir build --output-on-failure
-```
+尚未完成的范围：Phase B 动态 pluginlib 加载，Phase C `slam_node`、FAST-LIO2/Open3D、TF/地图发布与 rosbag，Phase D Nav2 与导航仿真，Phase E 系统总验收。这里的 Phase A 通过不等于完整机器人系统已经可用。
 
-> 说明：依赖已装时可跳过 apt（Phase 1 全程未使用 sudo 安装）。
-> GTSAM 4.2.0 的 CMake target 为裸名 `gtsam`（非 `GTSAM::gtsam`）。
-> googletest 经 FetchContent 从 GitHub 下载（约 3MB），首次 configure 需网络；
-> 本环境走代理（http_proxy=127.0.0.1:7890），新环境网络受限时 configure 可能失败。
+## 目录
 
-## 目录结构
+- `slam_core_api/`：纯 C++17 值类型、校验、状态和五类算法插件接口。
+- `slam_engine/`：生命周期、乱序缓冲、专用 worker、有界队列和图/地图编排。
+- `slam_plugins/backend_gtsam/`：以 `KeyframeId` 建图的 GTSAM 后端。
+- `slam_plugins/detector_scancontext/`：只输出候选、不直接生成约束的 ScanContext 检测器。
+- `slam_plugins/map_voxel/`：按优化轨迹幂等全量重建的体素地图。
+- `slam_tests/`：58 项核心契约、回归、闭环和故障注入测试。
+- `docs/core-api.md`：核心 API 与线程/生命周期约束。
+- `docs/superpowers/`：完整系统设计及 Phase A–E 实施计划。
 
-- `slam_core/` 核心库（纯 C++17，零 ROS 依赖）：datatypes / modules / engine / backends / algo（概念分组；实际为扁平 `include/slam_core/*.hpp` + `src/*.cpp`）
-- `slam_tests/` 单元测试与合成数据端到端测试（20 个：2 smoke + 4 datatypes + 3 modules + 1 gtsam + 4 scancontext + 2 reloc + 3 engine + 1 e2e）
-- `config/` YAML 装配示例（`demo_synthetic.yaml`）
-- `docs/` 架构规格、实现计划、MOLA 解剖笔记
+## WSL 构建与测试
 
-## 即插即用演示
-
-改 `config/demo_synthetic.yaml` 的 `engine:` 段即可整体换模块（如
-`relocalization: scancontext_reloc` → 其他实现；`backend: gtsam_backend` → 其他实现）。
-模块的私有配置放在 `modules:` 段，按模块名索引。
-
-合成数据闭环演示（E2E 验收口径）：
+源码唯一位置为 `D:\slam\zkyd_mola`，WSL 中对应 `/mnt/d/slam/zkyd_mola`。构建产物应放在 WSL ext4，而不是源码树。
 
 ```bash
-ctest --test-dir build -R E2E --output-on-failure
-# 纯里程计末帧漂移 > 0.5m → 回环后 < 0.3m；loopCount > 0
+source /opt/ros/humble/setup.bash
+cmake -S /mnt/d/slam/zkyd_mola \
+  -B /home/bernardx526/zkyd_mola_ws/build/core-release \
+  -DCMAKE_BUILD_TYPE=Release
+cmake --build /home/bernardx526/zkyd_mola_ws/build/core-release -j2
+ctest --test-dir /home/bernardx526/zkyd_mola_ws/build/core-release \
+  --output-on-failure
 ```
 
-## 已知限制（Phase 1）
+依赖：CMake 3.16+、C++17、Eigen3、yaml-cpp、GTSAM、GoogleTest（由 CMake FetchContent 获取）。核心 API 和 Engine 不依赖 ROS、PCL、Open3D 或 pluginlib。
 
-- 回环约束相对位姿为身份近似（ScanContext 只做粗检索），精配准留待 Phase 2（Open3D ICP）
-- 引擎按到达序同步处理（非实时）；实时性与传感器桥接由 Phase 2 ROS 层保证
+## 核心保证
+
+- 图身份使用 `uint64_t KeyframeId`，时间使用 `int64_t TimestampNs`；禁止以 `double timestamp` 作为图 key。
+- ODOM 边只连接按来源时间提交后的相邻关键帧；迟到和重复帧在修改后端前被拒绝。
+- GTSAM 节点只能由 `addKeyframe()` 创建；PRIOR 只引用 `to`，不会产生虚假节点。
+- 全局地图严格使用优化后的 `T_map_base`，相同 revision 重放幂等，失败重建保留旧快照。
+- ScanContext 只生成候选；只有几何配准结果通过收敛、fitness、overlap 和信息矩阵检查后才提交 LOOP。
+- 后端、地图和非关键回环路径使用隔离的串行执行域；回环队列满时只丢查询，不丢关键帧主链。
+- 插件异常统一转换为带实例名和 operation 的 `Status`；后端失败进入 Error，检测/配准失败降级，地图失败保留轨迹。
+
+算法切换的最终形式是“修改配置 + 重启加载”，不支持运行中热切换；动态加载机制属于 Phase B。

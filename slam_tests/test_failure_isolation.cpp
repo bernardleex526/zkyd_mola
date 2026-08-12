@@ -36,8 +36,7 @@ struct IsolationFixture {
   std::shared_ptr<FakeRegistration> registration =
       std::make_shared<FakeRegistration>();
   std::shared_ptr<FakeBackend> backend = std::make_shared<FakeBackend>();
-  std::shared_ptr<FakeGlobalMap> global_map =
-      std::make_shared<FakeGlobalMap>();
+  std::shared_ptr<FakeGlobalMap> global_map = std::make_shared<FakeGlobalMap>();
   std::shared_ptr<FakeMapProjection> projection =
       std::make_shared<FakeMapProjection>();
 
@@ -89,8 +88,7 @@ TEST(FailureIsolation, FullLoopQueueDropsQueryButKeepsKeyframeChain) {
 TEST(FailureIsolation, DetectorExceptionDegradesLoopPathOnly) {
   Engine engine;
   IsolationFixture fixture;
-  ASSERT_TRUE(
-      engine.configure(immediateConfig(), fixture.plugins()).isOk());
+  ASSERT_TRUE(engine.configure(immediateConfig(), fixture.plugins()).isOk());
   ASSERT_TRUE(engine.activate().isOk());
   fixture.detector->control.throw_on_call = true;
 
@@ -107,8 +105,7 @@ TEST(FailureIsolation, DetectorExceptionDegradesLoopPathOnly) {
 TEST(FailureIsolation, BackendExceptionMovesEngineToError) {
   Engine engine;
   IsolationFixture fixture;
-  ASSERT_TRUE(
-      engine.configure(immediateConfig(), fixture.plugins()).isOk());
+  ASSERT_TRUE(engine.configure(immediateConfig(), fixture.plugins()).isOk());
   ASSERT_TRUE(engine.activate().isOk());
   fixture.backend->control.throw_on_call = true;
 
@@ -124,8 +121,7 @@ TEST(FailureIsolation, BackendExceptionMovesEngineToError) {
 TEST(FailureIsolation, GlobalMapExceptionKeepsLatestTrajectory) {
   Engine engine;
   IsolationFixture fixture;
-  ASSERT_TRUE(
-      engine.configure(immediateConfig(), fixture.plugins()).isOk());
+  ASSERT_TRUE(engine.configure(immediateConfig(), fixture.plugins()).isOk());
   ASSERT_TRUE(engine.activate().isOk());
   ASSERT_TRUE(engine.feed(frame(1)).isOk());
   ASSERT_TRUE(engine.flush().isOk());
@@ -154,11 +150,93 @@ TEST(FailureIsolation, DeadlineErrorNamesPluginInstanceAndOperation) {
   fixture.detector->control.delay = std::chrono::milliseconds(100);
 
   ASSERT_TRUE(engine.feed(frame(1)).isOk());
+  const auto flush_started = std::chrono::steady_clock::now();
   ASSERT_TRUE(engine.flush().isOk());
+  const auto flush_elapsed =
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now() - flush_started);
   const EngineMetrics metrics = engine.metrics();
 
   EXPECT_EQ(metrics.last_error.code, ErrorCode::Timeout);
   EXPECT_EQ(metrics.last_error.module_instance, "detector");
   EXPECT_EQ(metrics.last_error.operation, "detect");
   EXPECT_EQ(metrics.detector_health, HealthState::Degraded);
+  EXPECT_LT(flush_elapsed, std::chrono::milliseconds(80));
+}
+
+TEST(FailureIsolation, BackendAndMapUseDedicatedExecutionContexts) {
+  Engine engine;
+  IsolationFixture fixture;
+  ASSERT_TRUE(engine.configure(immediateConfig(), fixture.plugins()).isOk());
+  ASSERT_TRUE(engine.activate().isOk());
+  const std::thread::id caller = std::this_thread::get_id();
+  ASSERT_TRUE(engine.feed(frame(1)).isOk());
+  ASSERT_TRUE(engine.flush().isOk());
+
+  fixture.backend->optimize_result =
+      Result<TrajectoryRevision>::success(trajectory(1, 1));
+  MapRevision map;
+  map.revision_id = 1;
+  fixture.global_map->rebuild_result = Result<MapRevision>::success(map);
+  ASSERT_TRUE(engine.optimizeAndRebuild().isOk());
+
+  ASSERT_FALSE(fixture.backend->data_threads.empty());
+  const std::thread::id backend_thread = fixture.backend->data_threads.front();
+  EXPECT_NE(backend_thread, caller);
+  for (const std::thread::id observed : fixture.backend->data_threads) {
+    EXPECT_EQ(observed, backend_thread);
+  }
+  EXPECT_NE(fixture.global_map->last_rebuild_thread, caller);
+}
+
+TEST(FailureIsolation, BackendDeadlineDoesNotBlockFeedOrDestruction) {
+  IsolationFixture fixture;
+  const auto started = std::chrono::steady_clock::now();
+  {
+    Engine engine;
+    EngineConfig config = immediateConfig();
+    config.plugin_deadline_ms = 20;
+    ASSERT_TRUE(engine.configure(config, fixture.plugins()).isOk());
+    ASSERT_TRUE(engine.activate().isOk());
+    fixture.backend->control.delay = std::chrono::milliseconds(100);
+
+    const Status status = engine.feed(frame(1));
+
+    EXPECT_EQ(status.code, ErrorCode::Timeout);
+    EXPECT_EQ(status.module_instance, "backend");
+    EXPECT_EQ(status.operation, "addKeyframe");
+    EXPECT_EQ(engine.state(), EngineState::Error);
+  }
+  const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now() - started);
+  EXPECT_LT(elapsed, std::chrono::milliseconds(150));
+}
+
+TEST(FailureIsolation, GlobalMapDeadlinePreservesTrajectoryAndDoesNotBlock) {
+  IsolationFixture fixture;
+  const auto started = std::chrono::steady_clock::now();
+  {
+    Engine engine;
+    EngineConfig config = immediateConfig();
+    config.plugin_deadline_ms = 20;
+    ASSERT_TRUE(engine.configure(config, fixture.plugins()).isOk());
+    ASSERT_TRUE(engine.activate().isOk());
+    ASSERT_TRUE(engine.feed(frame(1)).isOk());
+    ASSERT_TRUE(engine.flush().isOk());
+    fixture.backend->optimize_result =
+        Result<TrajectoryRevision>::success(trajectory(1, 1));
+    fixture.global_map->control.delay = std::chrono::milliseconds(100);
+
+    const Status status = engine.optimizeAndRebuild();
+
+    EXPECT_EQ(status.code, ErrorCode::Timeout);
+    EXPECT_EQ(status.module_instance, "global_map");
+    EXPECT_EQ(status.operation, "rebuild");
+    EXPECT_EQ(engine.state(), EngineState::Error);
+    EXPECT_EQ(engine.sessionState().trajectory_revision, 1u);
+    EXPECT_EQ(engine.sessionState().map_revision, 0u);
+  }
+  const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now() - started);
+  EXPECT_LT(elapsed, std::chrono::milliseconds(150));
 }

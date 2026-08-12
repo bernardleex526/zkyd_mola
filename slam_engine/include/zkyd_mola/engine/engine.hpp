@@ -6,6 +6,7 @@
 #include "zkyd_mola/engine/reorder_buffer.hpp"
 #include "zkyd_mola/engine/session_state.hpp"
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -68,8 +69,18 @@ class Engine {
   void startLoopWorker();
   void waitLoopIdle();
   void stopLoopWorker();
+  void startBackendWorker();
+  void stopBackendWorker();
+  void startMapWorker();
+  void stopMapWorker();
+  Status executeBackendStatus(std::string operation_name,
+                              std::function<Status()> operation);
+  Result<TrajectoryRevision> executeBackendOptimize();
+  Result<MapRevision> executeMapRebuild(std::vector<LocalMapFrame> frames,
+                                        TrajectoryRevision trajectory);
   void recordLoopFailure(const Status& status, bool registration);
   void recordBackendFailure(const Status& status);
+  void recordUnrecoverableTimeout(const Status& status);
 
   EngineState state_ = EngineState::Created;
   EngineConfig config_;
@@ -79,7 +90,7 @@ class Engine {
   std::optional<LocalMapFrame> previous_committed_frame_;
   std::vector<LocalMapFrame> committed_frames_;
   struct Runtime;
-  std::unique_ptr<Runtime> runtime_;
+  std::shared_ptr<Runtime> runtime_;
 };
 
 }  // namespace zkyd

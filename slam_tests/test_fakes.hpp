@@ -69,8 +69,7 @@ class FakeLoopDetector final : public LoopDetectorPlugin {
     frames.push_back(frame);
     return add_status;
   }
-  Result<std::vector<LoopCandidate>> detect(
-      const LocalMapFrame&) override {
+  Result<std::vector<LoopCandidate>> detect(const LocalMapFrame&) override {
     control.beforeCall();
     return detect_result;
   }
@@ -122,6 +121,7 @@ class FakeBackend final : public BackendPlugin {
       Result<TrajectoryRevision>::success(TrajectoryRevision{});
   std::vector<LocalMapFrame> keyframes;
   std::vector<RelativeConstraint> constraints;
+  std::vector<std::thread::id> data_threads;
 
   std::uint32_t apiVersion() const override { return control.api_version; }
   Status configure(const ParameterMap&) override {
@@ -133,6 +133,7 @@ class FakeBackend final : public BackendPlugin {
     ++control.reset_calls;
     keyframes.clear();
     constraints.clear();
+    data_threads.clear();
     control.beforeCall();
     return control.reset_status;
   }
@@ -149,16 +150,19 @@ class FakeBackend final : public BackendPlugin {
   ModuleHealth health() const override { return control.module_health; }
   Status addKeyframe(const LocalMapFrame& frame) override {
     control.beforeCall();
+    data_threads.push_back(std::this_thread::get_id());
     keyframes.push_back(frame);
     return add_keyframe_status;
   }
   Status addConstraint(const RelativeConstraint& constraint) override {
     control.beforeCall();
+    data_threads.push_back(std::this_thread::get_id());
     constraints.push_back(constraint);
     return add_constraint_status;
   }
   Result<TrajectoryRevision> optimize() override {
     control.beforeCall();
+    data_threads.push_back(std::this_thread::get_id());
     return optimize_result;
   }
 };
@@ -171,6 +175,7 @@ class FakeGlobalMap final : public GlobalMapPlugin {
   std::size_t rebuild_calls = 0;
   std::vector<LocalMapFrame> last_frames;
   TrajectoryRevision last_trajectory;
+  std::thread::id last_rebuild_thread;
 
   std::uint32_t apiVersion() const override { return control.api_version; }
   Status configure(const ParameterMap&) override {
@@ -182,6 +187,7 @@ class FakeGlobalMap final : public GlobalMapPlugin {
     ++control.reset_calls;
     last_frames.clear();
     last_trajectory = TrajectoryRevision{};
+    last_rebuild_thread = std::thread::id{};
     control.beforeCall();
     return control.reset_status;
   }
@@ -202,6 +208,7 @@ class FakeGlobalMap final : public GlobalMapPlugin {
     control.beforeCall();
     last_frames = frames;
     last_trajectory = trajectory;
+    last_rebuild_thread = std::this_thread::get_id();
     return rebuild_result;
   }
 };

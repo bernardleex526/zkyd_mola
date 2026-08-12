@@ -7,6 +7,7 @@
 #include <condition_variable>
 #include <exception>
 #include <functional>
+#include <future>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -51,8 +52,7 @@ Status invoke(const std::string& module, const std::string& operation,
 
 template <typename Value, typename Function>
 Result<Value> invokeResult(const std::string& module,
-                           const std::string& operation,
-                           Function&& function) {
+                           const std::string& operation, Function&& function) {
   try {
     Result<Value> result = std::forward<Function>(function)();
     result.status = annotate(std::move(result.status), module, operation);
@@ -61,17 +61,96 @@ Result<Value> invokeResult(const std::string& module,
     return Result<Value>::failure(Status::error(
         ErrorCode::InternalError, module, operation, exception.what()));
   } catch (...) {
-    return Result<Value>::failure(Status::error(
-        ErrorCode::InternalError, module, operation,
-        "unknown plugin exception"));
+    return Result<Value>::failure(Status::error(ErrorCode::InternalError,
+                                                module, operation,
+                                                "unknown plugin exception"));
   }
+}
+
+template <typename Value>
+struct DeadlineResult {
+  Result<Value> result;
+  std::shared_future<void> completion;
+  bool timed_out = false;
+};
+
+template <typename Value>
+DeadlineResult<Value> invokeResultWithDeadline(
+    std::string module, std::string operation,
+    std::chrono::milliseconds deadline,
+    std::function<Result<Value>()> function) {
+  auto result_promise = std::make_shared<std::promise<Result<Value>>>();
+  std::future<Result<Value>> result_future = result_promise->get_future();
+  auto completion_promise = std::make_shared<std::promise<void>>();
+  std::shared_future<void> completion =
+      completion_promise->get_future().share();
+  std::thread([result_promise, completion_promise, module, operation,
+               function = std::move(function)]() mutable {
+    try {
+      result_promise->set_value(function());
+    } catch (const std::exception& exception) {
+      result_promise->set_value(Result<Value>::failure(Status::error(
+          ErrorCode::InternalError, module, operation, exception.what())));
+    } catch (...) {
+      result_promise->set_value(Result<Value>::failure(
+          Status::error(ErrorCode::InternalError, module, operation,
+                        "unknown deadline worker exception")));
+    }
+    completion_promise->set_value();
+  }).detach();
+
+  if (result_future.wait_for(deadline) != std::future_status::ready) {
+    return {
+        Result<Value>::failure(Status::error(
+            ErrorCode::Timeout, module, operation, "plugin deadline exceeded")),
+        std::move(completion), true};
+  }
+  return {result_future.get(), std::move(completion), false};
+}
+
+struct DeadlineStatus {
+  Status status;
+  std::shared_future<void> completion;
+  bool timed_out = false;
+};
+
+DeadlineStatus invokeStatusWithDeadline(std::string module,
+                                        std::string operation,
+                                        std::chrono::milliseconds deadline,
+                                        std::function<Status()> function) {
+  auto result_promise = std::make_shared<std::promise<Status>>();
+  std::future<Status> result_future = result_promise->get_future();
+  auto completion_promise = std::make_shared<std::promise<void>>();
+  std::shared_future<void> completion =
+      completion_promise->get_future().share();
+  std::thread([result_promise, completion_promise, module, operation,
+               function = std::move(function)]() mutable {
+    try {
+      result_promise->set_value(function());
+    } catch (const std::exception& exception) {
+      result_promise->set_value(Status::error(ErrorCode::InternalError, module,
+                                              operation, exception.what()));
+    } catch (...) {
+      result_promise->set_value(
+          Status::error(ErrorCode::InternalError, module, operation,
+                        "unknown deadline worker exception"));
+    }
+    completion_promise->set_value();
+  }).detach();
+
+  if (result_future.wait_for(deadline) != std::future_status::ready) {
+    return {Status::error(ErrorCode::Timeout, module, operation,
+                          "plugin deadline exceeded"),
+            std::move(completion), true};
+  }
+  return {result_future.get(), std::move(completion), false};
 }
 
 template <typename Plugin>
 Status validateSlot(const PluginInstance<Plugin>& instance) {
   if (instance.name.empty() || !instance.plugin) {
-    return Status::error(ErrorCode::PluginNotFound, instance.name,
-                         "configure", "plugin instance is missing");
+    return Status::error(ErrorCode::PluginNotFound, instance.name, "configure",
+                         "plugin instance is missing");
   }
   if (instance.plugin->apiVersion() != kPluginApiVersion) {
     return Status::error(ErrorCode::PluginApiMismatch, instance.name,
@@ -108,30 +187,55 @@ Status stopSlot(const PluginInstance<Plugin>& instance) {
 }  // namespace
 
 struct Engine::Runtime {
-  Runtime() : loop_queue(1) {}
+  Runtime() : loop_queue(1), backend_queue(1), map_queue(1) {}
 
   BoundedQueue<std::function<void()>> loop_queue;
+  BoundedQueue<std::function<void()>> backend_queue;
+  BoundedQueue<std::function<void()>> map_queue;
   std::thread loop_worker;
+  std::thread backend_worker;
+  std::thread map_worker;
+  std::shared_future<void> backend_worker_done;
+  std::shared_future<void> map_worker_done;
   mutable std::mutex mutex;
   std::condition_variable idle;
   std::size_t loop_outstanding = 0;
   bool running = false;
+  bool backend_running = false;
+  bool map_running = false;
   std::vector<RelativeConstraint> pending_loop_constraints;
+  std::vector<std::shared_future<void>> timed_out_calls;
+  bool unrecoverable_timeout = false;
+  std::string timed_out_module;
+  bool lifecycle_stopped = false;
   EngineMetrics metrics;
 };
 
-Engine::Engine() : runtime_(std::make_unique<Runtime>()) {}
+Engine::Engine() : runtime_(std::make_shared<Runtime>()) {}
 
 Engine::~Engine() noexcept {
   if (state_ == EngineState::Active) {
     static_cast<void>(deactivate());
   } else if (state_ == EngineState::Error) {
     stopLoopWorker();
-    static_cast<void>(stopSlot(plugins_.projection));
-    static_cast<void>(stopSlot(plugins_.global_map));
-    static_cast<void>(stopSlot(plugins_.backend));
-    static_cast<void>(stopSlot(plugins_.registration));
-    static_cast<void>(stopSlot(plugins_.loop_detector));
+    stopMapWorker();
+    stopBackendWorker();
+    if (!runtime_->lifecycle_stopped) {
+      const std::string timed_out_module = runtime_->timed_out_module;
+      static_cast<void>(stopSlot(plugins_.projection));
+      if (timed_out_module != plugins_.global_map.name) {
+        static_cast<void>(stopSlot(plugins_.global_map));
+      }
+      if (timed_out_module != plugins_.backend.name) {
+        static_cast<void>(stopSlot(plugins_.backend));
+      }
+      if (timed_out_module != plugins_.registration.name) {
+        static_cast<void>(stopSlot(plugins_.registration));
+      }
+      if (timed_out_module != plugins_.loop_detector.name) {
+        static_cast<void>(stopSlot(plugins_.loop_detector));
+      }
+    }
   }
 }
 
@@ -198,6 +302,10 @@ Status Engine::activate() {
     std::lock_guard<std::mutex> lock(runtime_->mutex);
     runtime_->metrics = EngineMetrics{};
     runtime_->pending_loop_constraints.clear();
+    runtime_->timed_out_calls.clear();
+    runtime_->unrecoverable_timeout = false;
+    runtime_->timed_out_module.clear();
+    runtime_->lifecycle_stopped = false;
     runtime_->loop_outstanding = 0;
   }
   if (const Status status = resetSlot(plugins_.loop_detector); !status.isOk()) {
@@ -220,9 +328,8 @@ Status Engine::activate() {
   const auto start = [&rollback](const auto& instance) -> Status {
     const Status status = startSlot(instance);
     if (status.isOk()) {
-      rollback.emplace_back([instance]() {
-        static_cast<void>(stopSlot(instance));
-      });
+      rollback.emplace_back(
+          [instance]() { static_cast<void>(stopSlot(instance)); });
     }
     return status;
   };
@@ -241,14 +348,19 @@ Status Engine::activate() {
   }
 
   try {
+    startBackendWorker();
+    startMapWorker();
     startLoopWorker();
   } catch (const std::exception& exception) {
+    stopLoopWorker();
+    stopMapWorker();
+    stopBackendWorker();
     for (auto iterator = rollback.rbegin(); iterator != rollback.rend();
          ++iterator) {
       (*iterator)();
     }
-    return Status::error(ErrorCode::InternalError, "engine",
-                         "startLoopWorker", exception.what());
+    return Status::error(ErrorCode::InternalError, "engine", "startLoopWorker",
+                         exception.what());
   }
   state_ = EngineState::Active;
   return Status::okStatus();
@@ -291,9 +403,13 @@ Status Engine::commitFrames(const std::vector<LocalMapFrame>& frames) {
     return status;
   }
   for (const LocalMapFrame& frame : frames) {
-    Status status = invoke(plugins_.backend.name, "addKeyframe", [&]() {
-      return plugins_.backend.plugin->addKeyframe(frame);
-    });
+    const std::string backend_name = plugins_.backend.name;
+    const auto backend = plugins_.backend.plugin;
+    Status status =
+        executeBackendStatus("addKeyframe", [backend, backend_name, frame]() {
+          return invoke(backend_name, "addKeyframe",
+                        [&]() { return backend->addKeyframe(frame); });
+        });
     if (!status.isOk()) {
       recordBackendFailure(status);
       return status;
@@ -306,9 +422,11 @@ Status Engine::commitFrames(const std::vector<LocalMapFrame>& frames) {
       constraint.to = frame.keyframe_id;
       constraint.T_from_to =
           frame.T_odom_base.relativeTo(previous_committed_frame_->T_odom_base);
-      status = invoke(plugins_.backend.name, "addConstraint", [&]() {
-        return plugins_.backend.plugin->addConstraint(constraint);
-      });
+      status = executeBackendStatus(
+          "addConstraint", [backend, backend_name, constraint]() {
+            return invoke(backend_name, "addConstraint",
+                          [&]() { return backend->addConstraint(constraint); });
+          });
       if (!status.isOk()) {
         recordBackendFailure(status);
         return status;
@@ -328,9 +446,13 @@ Status Engine::drainLoopConstraints() {
     constraints.swap(runtime_->pending_loop_constraints);
   }
   for (const RelativeConstraint& constraint : constraints) {
-    const Status status = invoke(plugins_.backend.name, "addConstraint", [&]() {
-      return plugins_.backend.plugin->addConstraint(constraint);
-    });
+    const std::string backend_name = plugins_.backend.name;
+    const auto backend = plugins_.backend.plugin;
+    const Status status = executeBackendStatus(
+        "addConstraint", [backend, backend_name, constraint]() {
+          return invoke(backend_name, "addConstraint",
+                        [&]() { return backend->addConstraint(constraint); });
+        });
     if (!status.isOk()) {
       recordBackendFailure(status);
       return status;
@@ -341,27 +463,29 @@ Status Engine::drainLoopConstraints() {
 }
 
 void Engine::scheduleLoopQuery(const LocalMapFrame& frame) {
-  std::function<void()> task =
-      [this, frame, history = committed_frames_]() mutable {
-        try {
-          processLoopQuery(std::move(frame), std::move(history));
-        } catch (const std::exception& exception) {
-          recordLoopFailure(
-              Status::error(ErrorCode::InternalError,
-                            plugins_.loop_detector.name, "loopWorker",
-                            exception.what()),
-              false);
-        } catch (...) {
-          recordLoopFailure(
-              Status::error(ErrorCode::InternalError,
-                            plugins_.loop_detector.name, "loopWorker",
-                            "unknown loop worker exception"),
-              false);
-        }
-      };
+  std::function<void()> task = [this, frame,
+                                history = committed_frames_]() mutable {
+    try {
+      processLoopQuery(std::move(frame), std::move(history));
+    } catch (const std::exception& exception) {
+      recordLoopFailure(
+          Status::error(ErrorCode::InternalError, plugins_.loop_detector.name,
+                        "loopWorker", exception.what()),
+          false);
+    } catch (...) {
+      recordLoopFailure(
+          Status::error(ErrorCode::InternalError, plugins_.loop_detector.name,
+                        "loopWorker", "unknown loop worker exception"),
+          false);
+    }
+  };
 
   {
     std::lock_guard<std::mutex> lock(runtime_->mutex);
+    if (runtime_->unrecoverable_timeout) {
+      ++runtime_->metrics.loop_query_dropped;
+      return;
+    }
     if (runtime_->loop_outstanding >= config_.loop_queue_capacity) {
       ++runtime_->metrics.loop_query_dropped;
       return;
@@ -378,21 +502,25 @@ void Engine::scheduleLoopQuery(const LocalMapFrame& frame) {
 
 void Engine::processLoopQuery(LocalMapFrame frame,
                               std::vector<LocalMapFrame> history) {
-  const auto timed_out = [this](const auto& started) {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-               std::chrono::steady_clock::now() - started)
-               .count() > config_.plugin_deadline_ms;
-  };
-
-  const auto detect_started = std::chrono::steady_clock::now();
-  auto detected = invokeResult<std::vector<LoopCandidate>>(
-      plugins_.loop_detector.name, "detect", [&]() {
-        return plugins_.loop_detector.plugin->detect(frame);
+  const auto deadline = std::chrono::milliseconds(config_.plugin_deadline_ms);
+  const std::string detector_name = plugins_.loop_detector.name;
+  const auto detector = plugins_.loop_detector.plugin;
+  auto detect_call = invokeResultWithDeadline<std::vector<LoopCandidate>>(
+      detector_name, "detect", deadline, [detector, detector_name, frame]() {
+        return invokeResult<std::vector<LoopCandidate>>(
+            detector_name, "detect",
+            [detector, frame]() { return detector->detect(frame); });
       });
-  if (timed_out(detect_started)) {
-    detected = Result<std::vector<LoopCandidate>>::failure(Status::error(
-        ErrorCode::Timeout, plugins_.loop_detector.name, "detect",
-        "plugin deadline exceeded"));
+  auto detected = std::move(detect_call.result);
+  if (detect_call.timed_out) {
+    {
+      std::lock_guard<std::mutex> lock(runtime_->mutex);
+      runtime_->timed_out_calls.push_back(std::move(detect_call.completion));
+      runtime_->unrecoverable_timeout = true;
+      runtime_->timed_out_module = detector_name;
+    }
+    recordLoopFailure(detected.status, false);
+    return;
   }
   if (!detected.ok()) {
     recordLoopFailure(detected.status, false);
@@ -418,16 +546,29 @@ void Engine::processLoopQuery(LocalMapFrame frame,
       submap.member_keyframes.push_back(candidate.keyframe_id);
       submap.points_in_anchor_frame = candidate_frame->local_cloud;
 
-      const auto registration_started = std::chrono::steady_clock::now();
-      auto registration = invokeResult<RegistrationResult>(
-          plugins_.registration.name, "align", [&]() {
-            return plugins_.registration.plugin->align(
-                frame, submap, candidate.initial_guess);
+      const std::string registration_name = plugins_.registration.name;
+      const auto registration_plugin = plugins_.registration.plugin;
+      auto registration_call = invokeResultWithDeadline<RegistrationResult>(
+          registration_name, "align", deadline,
+          [registration_plugin, registration_name, frame, submap,
+           initial_guess = candidate.initial_guess]() {
+            return invokeResult<RegistrationResult>(
+                registration_name, "align", [&]() {
+                  return registration_plugin->align(frame, submap,
+                                                    initial_guess);
+                });
           });
-      if (timed_out(registration_started)) {
-        registration = Result<RegistrationResult>::failure(Status::error(
-            ErrorCode::Timeout, plugins_.registration.name, "align",
-            "plugin deadline exceeded"));
+      auto registration = std::move(registration_call.result);
+      if (registration_call.timed_out) {
+        {
+          std::lock_guard<std::mutex> lock(runtime_->mutex);
+          runtime_->timed_out_calls.push_back(
+              std::move(registration_call.completion));
+          runtime_->unrecoverable_timeout = true;
+          runtime_->timed_out_module = registration_name;
+        }
+        recordLoopFailure(registration.status, true);
+        break;
       }
       if (!registration.ok()) {
         recordLoopFailure(registration.status, true);
@@ -439,8 +580,7 @@ void Engine::processLoopQuery(LocalMapFrame frame,
           result.converged && std::isfinite(result.fitness) &&
           result.fitness <= config_.loop_max_fitness &&
           std::isfinite(result.overlap) &&
-          result.overlap >= config_.loop_min_overlap &&
-          result.overlap <= 1.0 &&
+          result.overlap >= config_.loop_min_overlap && result.overlap <= 1.0 &&
           validatePose(result.T_candidate_current).isOk() &&
           validateInformation(result.information).isOk();
       if (!quality_valid) {
@@ -469,14 +609,18 @@ void Engine::processLoopQuery(LocalMapFrame frame,
     }
   }
 
-  const auto add_started = std::chrono::steady_clock::now();
-  Status add_status = invoke(plugins_.loop_detector.name, "addFrame", [&]() {
-    return plugins_.loop_detector.plugin->addFrame(frame);
-  });
-  if (timed_out(add_started)) {
-    add_status = Status::error(ErrorCode::Timeout,
-                               plugins_.loop_detector.name, "addFrame",
-                               "plugin deadline exceeded");
+  auto add_call = invokeStatusWithDeadline(
+      detector_name, "addFrame", deadline, [detector, detector_name, frame]() {
+        return invoke(detector_name, "addFrame", [detector, frame]() {
+          return detector->addFrame(frame);
+        });
+      });
+  Status add_status = std::move(add_call.status);
+  if (add_call.timed_out) {
+    std::lock_guard<std::mutex> lock(runtime_->mutex);
+    runtime_->timed_out_calls.push_back(std::move(add_call.completion));
+    runtime_->unrecoverable_timeout = true;
+    runtime_->timed_out_module = detector_name;
   }
   if (!add_status.isOk()) {
     recordLoopFailure(add_status, false);
@@ -525,6 +669,156 @@ void Engine::stopLoopWorker() {
   runtime_->running = false;
 }
 
+void Engine::startBackendWorker() {
+  runtime_->backend_queue.reset(config_.backend_queue_capacity);
+  auto completion = std::make_shared<std::promise<void>>();
+  runtime_->backend_worker_done = completion->get_future().share();
+  runtime_->backend_running = true;
+  const auto runtime = runtime_;
+  runtime_->backend_worker = std::thread([runtime, completion]() {
+    try {
+      while (auto task = runtime->backend_queue.waitPop()) {
+        (*task)();
+      }
+    } catch (...) {
+    }
+    completion->set_value();
+  });
+}
+
+void Engine::stopBackendWorker() {
+  if (!runtime_->backend_running) {
+    return;
+  }
+  runtime_->backend_queue.close();
+  if (runtime_->backend_worker.joinable()) {
+    const auto deadline = std::chrono::milliseconds(config_.plugin_deadline_ms);
+    if (runtime_->backend_worker_done.valid() &&
+        runtime_->backend_worker_done.wait_for(deadline) ==
+            std::future_status::ready) {
+      runtime_->backend_worker.join();
+    } else {
+      recordUnrecoverableTimeout(
+          Status::error(ErrorCode::Timeout, plugins_.backend.name, "stopWorker",
+                        "backend worker did not stop before deadline"));
+      runtime_->backend_worker.detach();
+    }
+  }
+  runtime_->backend_running = false;
+}
+
+void Engine::startMapWorker() {
+  runtime_->map_queue.reset(config_.map_queue_capacity);
+  auto completion = std::make_shared<std::promise<void>>();
+  runtime_->map_worker_done = completion->get_future().share();
+  runtime_->map_running = true;
+  const auto runtime = runtime_;
+  runtime_->map_worker = std::thread([runtime, completion]() {
+    try {
+      while (auto task = runtime->map_queue.waitPop()) {
+        (*task)();
+      }
+    } catch (...) {
+    }
+    completion->set_value();
+  });
+}
+
+void Engine::stopMapWorker() {
+  if (!runtime_->map_running) {
+    return;
+  }
+  runtime_->map_queue.close();
+  if (runtime_->map_worker.joinable()) {
+    const auto deadline = std::chrono::milliseconds(config_.plugin_deadline_ms);
+    if (runtime_->map_worker_done.valid() &&
+        runtime_->map_worker_done.wait_for(deadline) ==
+            std::future_status::ready) {
+      runtime_->map_worker.join();
+    } else {
+      recordUnrecoverableTimeout(Status::error(
+          ErrorCode::Timeout, plugins_.global_map.name, "stopWorker",
+          "map worker did not stop before deadline"));
+      runtime_->map_worker.detach();
+    }
+  }
+  runtime_->map_running = false;
+}
+
+Status Engine::executeBackendStatus(std::string operation_name,
+                                    std::function<Status()> operation) {
+  auto task =
+      std::make_shared<std::packaged_task<Status()>>(std::move(operation));
+  std::future<Status> result = task->get_future();
+  if (!runtime_->backend_queue.tryPush([task]() { (*task)(); })) {
+    return Status::error(ErrorCode::QueueFull, plugins_.backend.name, "enqueue",
+                         "backend queue is full");
+  }
+  const auto deadline = std::chrono::milliseconds(config_.plugin_deadline_ms);
+  if (result.wait_for(deadline) != std::future_status::ready) {
+    const Status timeout =
+        Status::error(ErrorCode::Timeout, plugins_.backend.name,
+                      std::move(operation_name), "plugin deadline exceeded");
+    recordUnrecoverableTimeout(timeout);
+    return timeout;
+  }
+  return result.get();
+}
+
+Result<TrajectoryRevision> Engine::executeBackendOptimize() {
+  const std::string backend_name = plugins_.backend.name;
+  const auto backend = plugins_.backend.plugin;
+  auto task =
+      std::make_shared<std::packaged_task<Result<TrajectoryRevision>()>>(
+          [backend, backend_name]() {
+            return invokeResult<TrajectoryRevision>(
+                backend_name, "optimize",
+                [&]() { return backend->optimize(); });
+          });
+  std::future<Result<TrajectoryRevision>> result = task->get_future();
+  if (!runtime_->backend_queue.tryPush([task]() { (*task)(); })) {
+    return Result<TrajectoryRevision>::failure(
+        Status::error(ErrorCode::QueueFull, plugins_.backend.name, "enqueue",
+                      "backend queue is full"));
+  }
+  const auto deadline = std::chrono::milliseconds(config_.plugin_deadline_ms);
+  if (result.wait_for(deadline) != std::future_status::ready) {
+    const Status timeout =
+        Status::error(ErrorCode::Timeout, backend_name, "optimize",
+                      "plugin deadline exceeded");
+    recordUnrecoverableTimeout(timeout);
+    return Result<TrajectoryRevision>::failure(timeout);
+  }
+  return result.get();
+}
+
+Result<MapRevision> Engine::executeMapRebuild(std::vector<LocalMapFrame> frames,
+                                              TrajectoryRevision trajectory) {
+  const std::string map_name = plugins_.global_map.name;
+  const auto global_map = plugins_.global_map.plugin;
+  auto task = std::make_shared<std::packaged_task<Result<MapRevision>()>>(
+      [global_map, map_name, frames = std::move(frames),
+       trajectory = std::move(trajectory)]() {
+        return invokeResult<MapRevision>(map_name, "rebuild", [&]() {
+          return global_map->rebuild(frames, trajectory);
+        });
+      });
+  std::future<Result<MapRevision>> result = task->get_future();
+  if (!runtime_->map_queue.tryPush([task]() { (*task)(); })) {
+    return Result<MapRevision>::failure(
+        Status::error(ErrorCode::QueueFull, plugins_.global_map.name, "enqueue",
+                      "map queue is full"));
+  }
+  const auto deadline = std::chrono::milliseconds(config_.plugin_deadline_ms);
+  if (result.wait_for(deadline) != std::future_status::ready) {
+    const Status timeout = Status::error(ErrorCode::Timeout, map_name,
+                                         "rebuild", "plugin deadline exceeded");
+    recordUnrecoverableTimeout(timeout);
+    return Result<MapRevision>::failure(timeout);
+  }
+  return result.get();
+}
+
 void Engine::recordLoopFailure(const Status& status, bool registration) {
   std::lock_guard<std::mutex> lock(runtime_->mutex);
   if (registration) {
@@ -546,6 +840,17 @@ void Engine::recordBackendFailure(const Status& status) {
   state_ = EngineState::Error;
 }
 
+void Engine::recordUnrecoverableTimeout(const Status& status) {
+  std::lock_guard<std::mutex> lock(runtime_->mutex);
+  runtime_->unrecoverable_timeout = true;
+  if (runtime_->timed_out_module.empty()) {
+    runtime_->timed_out_module = status.module_instance;
+  }
+  if (runtime_->metrics.last_error.isOk()) {
+    runtime_->metrics.last_error = status;
+  }
+}
+
 Status Engine::optimizeAndRebuild() {
   if (state_ != EngineState::Active) {
     return invalidState("optimizeAndRebuild");
@@ -554,9 +859,7 @@ Status Engine::optimizeAndRebuild() {
   if (const Status status = drainLoopConstraints(); !status.isOk()) {
     return status;
   }
-  auto trajectory = invokeResult<TrajectoryRevision>(
-      plugins_.backend.name, "optimize",
-      [&]() { return plugins_.backend.plugin->optimize(); });
+  auto trajectory = executeBackendOptimize();
   if (!trajectory.ok()) {
     recordBackendFailure(trajectory.status);
     return trajectory.status;
@@ -570,15 +873,16 @@ Status Engine::optimizeAndRebuild() {
   }
 
   session_state_.trajectory_revision = trajectory.value->revision_id;
-  auto map = invokeResult<MapRevision>(
-      plugins_.global_map.name, "rebuild", [&]() {
-        return plugins_.global_map.plugin->rebuild(committed_frames_,
-                                                   *trajectory.value);
-      });
+  auto map = executeMapRebuild(committed_frames_, *trajectory.value);
   if (!map.ok()) {
-    std::lock_guard<std::mutex> lock(runtime_->mutex);
-    runtime_->metrics.global_map_health = HealthState::Error;
-    runtime_->metrics.last_error = map.status;
+    {
+      std::lock_guard<std::mutex> lock(runtime_->mutex);
+      runtime_->metrics.global_map_health = HealthState::Error;
+      runtime_->metrics.last_error = map.status;
+    }
+    if (map.status.code == ErrorCode::Timeout) {
+      state_ = EngineState::Error;
+    }
     return map.status;
   }
   if (map.value->revision_id != trajectory.value->revision_id) {
@@ -597,6 +901,19 @@ Status Engine::deactivate() {
 
   Status first_error = flush();
   stopLoopWorker();
+  stopMapWorker();
+  stopBackendWorker();
+
+  std::string timed_out_module;
+  {
+    std::lock_guard<std::mutex> lock(runtime_->mutex);
+    if (runtime_->unrecoverable_timeout) {
+      timed_out_module = runtime_->timed_out_module;
+      if (first_error.isOk()) {
+        first_error = runtime_->metrics.last_error;
+      }
+    }
+  }
   const auto stop = [&first_error](const auto& instance) {
     const Status status = stopSlot(instance);
     if (first_error.isOk() && !status.isOk()) {
@@ -604,10 +921,19 @@ Status Engine::deactivate() {
     }
   };
   stop(plugins_.projection);
-  stop(plugins_.global_map);
-  stop(plugins_.backend);
-  stop(plugins_.registration);
-  stop(plugins_.loop_detector);
+  if (timed_out_module != plugins_.global_map.name) {
+    stop(plugins_.global_map);
+  }
+  if (timed_out_module != plugins_.backend.name) {
+    stop(plugins_.backend);
+  }
+  if (timed_out_module != plugins_.registration.name) {
+    stop(plugins_.registration);
+  }
+  if (timed_out_module != plugins_.loop_detector.name) {
+    stop(plugins_.loop_detector);
+  }
+  runtime_->lifecycle_stopped = true;
 
   state_ = first_error.isOk() ? EngineState::Inactive : EngineState::Error;
   return first_error;

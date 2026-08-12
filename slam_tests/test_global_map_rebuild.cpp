@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "test_fakes.hpp"
+#include "zkyd_mola/backend_gtsam/gtsam_backend.hpp"
 #include "zkyd_mola/engine/engine.hpp"
 #include "zkyd_mola/map_voxel/voxel_global_map.hpp"
 
@@ -150,4 +151,34 @@ TEST(GlobalMapRebuild, EngineConsumesOnlyIncreasingTrajectoryRevisions) {
   EXPECT_EQ(fixture.global_map->rebuild_calls, 2u);
   EXPECT_EQ(engine.sessionState().trajectory_revision, 2u);
   EXPECT_EQ(engine.sessionState().map_revision, 2u);
+}
+
+TEST(GlobalMapRebuild, RealBackendAndMapRunThroughEngineWorkers) {
+  Engine engine;
+  EngineConfig config;
+  config.max_lateness_ns = 0;
+  auto detector = std::make_shared<FakeLoopDetector>();
+  auto registration = std::make_shared<FakeRegistration>();
+  auto backend = std::make_shared<GtsamBackend>();
+  auto global_map = std::make_shared<VoxelGlobalMap>();
+  auto projection = std::make_shared<FakeMapProjection>();
+  PluginSet plugins{{"detector", {}, detector},
+                    {"registration", {}, registration},
+                    {"backend", {}, backend},
+                    {"global_map", {}, global_map},
+                    {"projection", {}, projection}};
+  ASSERT_TRUE(engine.configure(config, std::move(plugins)).isOk());
+  ASSERT_TRUE(engine.activate().isOk());
+
+  ASSERT_TRUE(engine.feed(frame(1, 1.0)).isOk());
+  ASSERT_TRUE(engine.flush().isOk());
+  ASSERT_TRUE(engine.optimizeAndRebuild().isOk());
+
+  EXPECT_EQ(backend->keyCount(), 1u);
+  EXPECT_EQ(engine.sessionState().trajectory_revision, 1u);
+  EXPECT_EQ(engine.sessionState().map_revision, 1u);
+  const std::shared_ptr<const MapRevision> snapshot = global_map->snapshot();
+  ASSERT_TRUE(snapshot);
+  ASSERT_EQ(snapshot->points.points.size(), 1u);
+  EXPECT_NEAR(snapshot->points.points.front().x, 1.0F, 1e-5F);
 }
