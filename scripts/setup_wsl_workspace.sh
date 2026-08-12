@@ -10,6 +10,7 @@ project_link="$src_root/zkyd_mola"
 package_mirror="$src_root/zkyd_mola_packages"
 repos_file="$repo_root/third_party/zkyd_mola_dependencies.repos"
 sdk_source="$src_root/vendor/Livox-SDK2"
+livox_driver_source="$src_root/vendor/livox_ros_driver2"
 sdk_build="$workspace/build/vendor/livox_sdk2"
 sdk_install="$workspace/vendor_install/livox_sdk2"
 vendor_setup="$workspace/vendor_setup.bash"
@@ -87,6 +88,19 @@ verify_checkout "$sdk_source" \
   f5d9375f84efe2b15bc0a052d3e18482ed13adf4
 verify_checkout "$src_root/vendor/livox_ros_driver2" \
   4f40ab789d7305207a3b371f635b114068b68601
+
+# Upstream intentionally ships separate ROS 1/ROS 2 manifests and its helper
+# script copies one into place before invoking colcon. Select the ROS 2
+# manifest with an untracked symlink so the pinned checkout remains unpatched.
+livox_manifest="$livox_driver_source/package.xml"
+if [[ -L "$livox_manifest" ]]; then
+  [[ "$(readlink "$livox_manifest")" == "package_ROS2.xml" ]] ||
+    fail "$livox_manifest does not select package_ROS2.xml"
+elif [[ -e "$livox_manifest" ]]; then
+  fail "$livox_manifest exists and is not the workspace-managed symlink"
+else
+  ln -s package_ROS2.xml "$livox_manifest"
+fi
 
 # Livox-SDK2 is a plain CMake project, not a colcon package.
 touch "$sdk_source/COLCON_IGNORE"

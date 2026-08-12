@@ -1,0 +1,41 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>system_bringup</name>
+  <version>0.1.0</version>
+  <description>Reproducible FAST-LIO2 and modular SLAM bringup.</description>
+  <maintainer email="zkyd@example.com">zkyd</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>backend_gtsam</exec_depend>
+  <exec_depend>detector_scancontext</exec_depend>
+  <exec_depend>fast_lio</exec_depend>
+  <exec_depend>fastlio2_adapter</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>lifecycle_msgs</exec_depend>
+  <exec_depend>map_voxel</exec_depend>
+  <exec_depend>projection_occupancy</exec_depend>
+  <exec_depend>registration_open3d</exec_depend>
+  <exec_depend>ros2bag</exec_depend>
+  <exec_depend>rviz2</exec_depend>
+  <exec_depend>slam_node</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+
+  <test_depend>ament_cmake_pytest</test_depend>
+  <test_depend>nav_msgs</test_depend>
+  <test_depend>python3-pytest</test_depend>
+  <test_depend>python3-yaml</test_depend>
+  <test_depend>rcl_interfaces</test_depend>
+  <test_depend>rclpy</test_depend>
+  <test_depend>sensor_msgs</test_depend>
+  <test_depend>sensor_msgs_py</test_depend>
+  <test_depend>std_msgs</test_depend>
+  <test_depend>tf2_msgs</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

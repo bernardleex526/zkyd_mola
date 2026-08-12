@@ -9,6 +9,6 @@
   <depend>pluginlib</depend>
   <depend>slam_core_api</depend>
   <depend>slam_ros_api</depend>
-  <depend>open3d</depend>
+  <depend>libopen3d-dev</depend>
   <export><build_type>ament_cmake</build_type></export>
 </package>

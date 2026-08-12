@@ -3,7 +3,7 @@
   <name>slam_core_api</name>
   <version>0.1.0</version>
   <description>ROS-independent data and plugin contracts for zkyd_mola.</description>
-  <maintainer email="zkyd@local">zkyd</maintainer>
+  <maintainer email="zkyd@example.com">zkyd</maintainer>
   <license>MIT</license>
 
   <buildtool_depend>cmake</buildtool_depend>
