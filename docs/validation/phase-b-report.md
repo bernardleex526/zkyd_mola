@@ -3,7 +3,7 @@
 - 验收日期：2026-08-12
 - 源码目录：`D:\slam\zkyd_mola`（WSL：`/mnt/d/slam/zkyd_mola`）
 - 分支：`feature/phase-a-core-correctness`
-- 被验收提交：`d41407a0e4381ea0f43fb4bccb9e6ccf4d19f3fa`
+- 被验收代码提交：`8816bd65b71c0c0be3eee659a895932e29ad3c5b`
 - 环境：WSL2 Ubuntu 22.04、ROS 2 Humble、GNU C++ 11.4.0、CMake 3.22.1、Open3D 0.14.1、GTSAM 4.2.0
 
 ## 1. 结论
@@ -31,7 +31,7 @@ Phase B 的“配置切换 + 进程重启加载”动态插件目标已经达到
 
 装配配置完整声明 source、detector、registration、backend、global_map、projection 六个角色。每项固定包含实例 `name`、pluginlib `type`、`manifest`、`required_capabilities` 和 `params`；相对 manifest 路径以配置文件目录为基准解析。
 
-`PluginSetLoader::load()` 使用局部候选集完成 metadata、能力、参数、class ID、对象 API 版本及 configure 校验，六个实例全部成功后才返回 `LoadedPluginSet`。`LoadedPluginSet` 保持 `ClassLoader` 比实例活得更久；预期销毁顺序为 Engine 停止/销毁、插件实例释放、ClassLoader 最后释放。
+`PluginSetLoader::load()` 使用局部候选集完成 metadata、能力、参数、class ID、对象 API 版本及 configure 校验，六个实例全部成功后才返回 `LoadedPluginSet`。每个返回的插件 `shared_ptr` 都共同持有 LoaderBundle；即使 Engine 复制了实例且 `LoadedPluginSet` 已销毁，ClassLoader 仍会存活到最后一个插件实例释放。共同所有者的析构顺序固定为插件实例先、ClassLoader 后。
 
 配置切换测试分别加载 Stack A 与 Stack B，并在两次运行之间完全销毁 Engine、插件实例和 loader。测试确认 detector 从 `zkyd_mola_test/TestDetector`/`detector_a`/marker 11 切换为 `zkyd_mola_test/TestDetectorAlternate`/`detector_b`/marker 22，Engine 源码不变，且两次销毁后存活插件计数均为 0。这证明的是重启加载，不是热切换。
 
@@ -45,6 +45,7 @@ Phase B 按任务先建立失败测试，再补最小实现和回归测试。Tas
 - `e41138e` `feat: export isolated slam algorithm plugins`
 - `4107240` `build: isolate optional slam dependencies`
 - `d41407a` `test: verify restart based plugin switching`
+- `8816bd6` `fix: retain class loaders for escaped plugins`
 
 ## 5. Fresh Release/Werror 验收
 
@@ -59,12 +60,12 @@ colcon build \
     '-DCMAKE_CXX_FLAGS=-Wall -Wextra -Wpedantic -Werror'
 ```
 
-结果：10/10 包构建成功，无警告升级错误。`slam_plugin_loader` 的 5 个测试可执行文件全部通过，包含 19 个 GoogleTest case；`colcon test-result` 汇总为 `24 tests, 0 errors, 0 failures, 0 skipped`。
+结果：10/10 包构建成功，无警告升级错误。`slam_plugin_loader` 的 5 个测试可执行文件全部通过，包含 20 个 GoogleTest case；`colcon test-result` 汇总为 `25 tests, 0 errors, 0 failures, 0 skipped`。
 
 覆盖内容：
 
 - 6 项 metadata/schema 测试；
-- 4 项六类 loader、生命周期和事务装配测试；
+- 5 项六类 loader、生命周期、事务装配和逃逸实例 loader 保活测试；
 - 4 项真实插件测试，包括 Open3D GICP 已知变换、低重叠失败和高度过滤投影；
 - 1 项配置 A/B 重启切换测试；
 - 4 项坏 manifest/配置测试。
@@ -79,7 +80,7 @@ colcon build \
 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
 ```
 
-结果：10/10 包构建成功；插件测试汇总仍为 `24 tests, 0 errors, 0 failures, 0 skipped`；无 UBSan 报告。
+结果：10/10 包构建成功；插件测试汇总仍为 `25 tests, 0 errors, 0 failures, 0 skipped`；无 UBSan 报告。
 
 本次未执行 ASan，因此不声明 ASan 通过。系统 Open3D/GTSAM 不是随项目以同一 sanitizer 选项构建，若后续把 ASan 设为门禁，应提供统一受控的依赖构建环境。
 

@@ -102,7 +102,7 @@ PluginSetLoader / ClassLoader
     └── Engine 使用的五类算法实例
 ```
 
-析构顺序必须是 Engine 先停止和销毁，随后释放插件实例，最后释放 `pluginlib::ClassLoader`。不得让 Engine 或业务对象保存超过 `LoadedPluginSet` 生命周期的裸指针。
+每个动态加载的插件 `shared_ptr` 都会共同持有 LoaderBundle，因此 Engine 复制插件实例后，即使 `LoadedPluginSet` 先销毁也不会提前释放 ClassLoader；最后一个插件引用释放时仍按插件实例先、ClassLoader 后的顺序析构。调用方依然应先停止并销毁 Engine，且不得保存超过所属 session 生命周期的裸指针。
 
 切换配置时执行以下流程：停止输入源和 Engine，销毁 Engine，销毁完整的 `LoadedPluginSet` 与 loader，替换 YAML，然后启动新进程并重新加载。不要在同一 Engine 实例内替换单个插件。
 
