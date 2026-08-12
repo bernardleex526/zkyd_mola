@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>slam_ros_api</name>
+  <version>0.1.0</version>
+  <description>ROS-side plugin contracts for zkyd_mola.</description>
+  <maintainer email="zkyd@example.com">zkyd</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>slam_core_api</depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
