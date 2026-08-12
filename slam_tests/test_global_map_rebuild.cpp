@@ -4,10 +4,10 @@
 #ifdef ZKYD_ENABLE_GTSAM_TESTS
 #include "zkyd_mola/backend_gtsam/gtsam_backend.hpp"
 #endif
+#include <memory>
+
 #include "zkyd_mola/engine/engine.hpp"
 #include "zkyd_mola/map_voxel/voxel_global_map.hpp"
-
-#include <memory>
 
 using namespace zkyd;
 using namespace zkyd::test;
@@ -48,8 +48,7 @@ struct EngineFixture {
   std::shared_ptr<FakeRegistration> registration =
       std::make_shared<FakeRegistration>();
   std::shared_ptr<FakeBackend> backend = std::make_shared<FakeBackend>();
-  std::shared_ptr<FakeGlobalMap> global_map =
-      std::make_shared<FakeGlobalMap>();
+  std::shared_ptr<FakeGlobalMap> global_map = std::make_shared<FakeGlobalMap>();
   std::shared_ptr<FakeMapProjection> projection =
       std::make_shared<FakeMapProjection>();
 
@@ -129,8 +128,7 @@ TEST(GlobalMapRebuild, EngineConsumesOnlyIncreasingTrajectoryRevisions) {
       Result<TrajectoryRevision>::success(trajectory(1, 1, 100.0));
   MapRevision first_map;
   first_map.revision_id = 1;
-  fixture.global_map->rebuild_result =
-      Result<MapRevision>::success(first_map);
+  fixture.global_map->rebuild_result = Result<MapRevision>::success(first_map);
   ASSERT_TRUE(engine.optimizeAndRebuild().isOk());
   EXPECT_EQ(fixture.global_map->rebuild_calls, 1u);
   ASSERT_EQ(fixture.global_map->last_frames.size(), 1u);
@@ -147,12 +145,53 @@ TEST(GlobalMapRebuild, EngineConsumesOnlyIncreasingTrajectoryRevisions) {
       Result<TrajectoryRevision>::success(trajectory(2, 1, 200.0));
   MapRevision second_map;
   second_map.revision_id = 2;
-  fixture.global_map->rebuild_result =
-      Result<MapRevision>::success(second_map);
+  fixture.global_map->rebuild_result = Result<MapRevision>::success(second_map);
   ASSERT_TRUE(engine.optimizeAndRebuild().isOk());
   EXPECT_EQ(fixture.global_map->rebuild_calls, 2u);
   EXPECT_EQ(engine.sessionState().trajectory_revision, 2u);
   EXPECT_EQ(engine.sessionState().map_revision, 2u);
+}
+
+TEST(GlobalMapRebuild, EnginePublishesOneAtomicSnapshotPerRevision) {
+  Engine engine;
+  EngineFixture fixture;
+  ASSERT_TRUE(engine.configure(EngineConfig{}, fixture.plugins()).isOk());
+  ASSERT_TRUE(engine.activate().isOk());
+  ASSERT_TRUE(engine.feed(frame(1, 1.0, 0.5F)).isOk());
+  ASSERT_TRUE(engine.flush().isOk());
+
+  fixture.backend->optimize_result =
+      Result<TrajectoryRevision>::success(trajectory(7, 1, 100.0));
+  MapRevision map;
+  map.revision_id = 7;
+  map.frame_id = "map";
+  map.points.points.push_back({100.5F, 0.0F, 0.0F, 1.0F});
+  fixture.global_map->rebuild_result = Result<MapRevision>::success(map);
+  OccupancyGrid2D occupancy;
+  occupancy.revision_id = 7;
+  occupancy.frame_id = "map";
+  occupancy.width = 1;
+  occupancy.height = 1;
+  occupancy.cells = {100};
+  fixture.projection->project_result =
+      Result<OccupancyGrid2D>::success(occupancy);
+
+  ASSERT_TRUE(engine.optimizeAndRebuild().isOk());
+  const EngineOutputSnapshot snapshot = engine.outputSnapshot();
+  ASSERT_TRUE(snapshot.trajectory.has_value());
+  ASSERT_TRUE(snapshot.map.has_value());
+  ASSERT_TRUE(snapshot.occupancy.has_value());
+  EXPECT_EQ(snapshot.trajectory->revision_id, 7U);
+  EXPECT_EQ(snapshot.map->revision_id, 7U);
+  EXPECT_EQ(snapshot.occupancy->revision_id, 7U);
+  ASSERT_EQ(snapshot.committed_frames.size(), 1U);
+  EXPECT_EQ(snapshot.committed_frames.front().keyframe_id, 1U);
+  EXPECT_EQ(fixture.projection->project_calls, 1U);
+  EXPECT_EQ(fixture.projection->last_map.revision_id, 7U);
+
+  ASSERT_TRUE(engine.optimizeAndRebuild().isOk());
+  EXPECT_EQ(fixture.global_map->rebuild_calls, 1U);
+  EXPECT_EQ(fixture.projection->project_calls, 1U);
 }
 
 #ifdef ZKYD_ENABLE_GTSAM_TESTS

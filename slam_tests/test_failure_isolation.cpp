@@ -1,11 +1,11 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <memory>
+
 #include "test_fakes.hpp"
 #include "zkyd_mola/engine/bounded_queue.hpp"
 #include "zkyd_mola/engine/engine.hpp"
-
-#include <chrono>
-#include <memory>
 
 using namespace zkyd;
 using namespace zkyd::test;
@@ -59,9 +59,12 @@ EngineConfig immediateConfig() {
 
 TEST(FailureIsolation, BoundedQueueRefusesPushWhenFull) {
   BoundedQueue<int> queue(1);
+  EXPECT_EQ(queue.size(), 0U);
   EXPECT_TRUE(queue.tryPush(1));
+  EXPECT_EQ(queue.size(), 1U);
   EXPECT_FALSE(queue.tryPush(2));
   ASSERT_TRUE(queue.tryPop().has_value());
+  EXPECT_EQ(queue.size(), 0U);
   EXPECT_TRUE(queue.tryPush(3));
 }
 

@@ -12,6 +12,7 @@ slam_node:
     backend_queue_capacity: 64
     map_queue_capacity: 4
     plugin_deadline_ms: 1000
+    optimization_period_ms: 1000
     loop_max_fitness: 0.35
     loop_min_overlap: 0.30
     plugins:

@@ -62,10 +62,15 @@ class BoundedQueue {
     available_.notify_all();
   }
 
+  std::size_t size() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return queue_.size();
+  }
+
  private:
   std::size_t capacity_;
   bool closed_ = false;
-  std::mutex mutex_;
+  mutable std::mutex mutex_;
   std::condition_variable available_;
   std::queue<T> queue_;
 };

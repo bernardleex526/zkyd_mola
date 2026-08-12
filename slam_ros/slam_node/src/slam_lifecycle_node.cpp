@@ -2,6 +2,7 @@
 
 #include <ament_index_cpp/get_package_share_directory.hpp>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <exception>
 #include <filesystem>
@@ -60,10 +61,10 @@ bool isProtectedParameter(const std::string& name) {
       name.rfind("plugins.", 0) == 0) {
     return true;
   }
-  static const std::array<const char*, 7> engine_parameters{
-      "max_lateness_ms",    "loop_queue_capacity", "backend_queue_capacity",
-      "map_queue_capacity", "plugin_deadline_ms",  "loop_max_fitness",
-      "loop_min_overlap"};
+  static const std::array<const char*, 8> engine_parameters{
+      "max_lateness_ms",    "loop_queue_capacity",   "backend_queue_capacity",
+      "map_queue_capacity", "plugin_deadline_ms",    "loop_max_fitness",
+      "loop_min_overlap",   "optimization_period_ms"};
   for (const char* parameter : engine_parameters) {
     if (name == parameter) return true;
   }
@@ -89,6 +90,7 @@ SlamLifecycleNode::SlamLifecycleNode(const rclcpp::NodeOptions& options)
   declareUnlessPresent(*this, "backend_queue_capacity", std::int64_t{64});
   declareUnlessPresent(*this, "map_queue_capacity", std::int64_t{4});
   declareUnlessPresent(*this, "plugin_deadline_ms", std::int64_t{1000});
+  declareUnlessPresent(*this, "optimization_period_ms", std::int64_t{1000});
   declareUnlessPresent(*this, "loop_max_fitness", 1.0);
   declareUnlessPresent(*this, "loop_min_overlap", 0.1);
 
@@ -106,6 +108,9 @@ SlamLifecycleNode::SlamLifecycleNode(const rclcpp::NodeOptions& options)
       add_on_set_parameters_callback([this](const auto& parameters) {
         return validateParameterChange(parameters);
       });
+  output_publishers_ = std::make_unique<OutputPublishers>(*this);
+  tf_publisher_ = std::make_unique<TfPublisher>(*this);
+  diagnostics_publisher_ = std::make_unique<DiagnosticsPublisher>(*this);
 }
 
 SlamLifecycleNode::~SlamLifecycleNode() noexcept {
@@ -257,6 +262,14 @@ SlamLifecycleNode::readRuntimeConfiguration() const {
     }
     result.engine.plugin_deadline_ms =
         get_parameter("plugin_deadline_ms").as_int();
+    result.optimization_period_ms =
+        get_parameter("optimization_period_ms").as_int();
+    if (result.optimization_period_ms < 100 ||
+        result.optimization_period_ms > 60'000) {
+      return Result<RuntimeConfiguration>::failure(configurationError(
+          "optimization_period_ms", "readConfiguration",
+          "optimization period must be in [100, 60000] milliseconds"));
+    }
     result.engine.loop_max_fitness =
         get_parameter("loop_max_fitness").as_double();
     result.engine.loop_min_overlap =
@@ -390,8 +403,21 @@ SlamLifecycleNode::CallbackReturn SlamLifecycleNode::on_configure(
 
   operating_mode_ = configuration.value->mode;
   frame_names_ = std::move(configuration.value->frames);
+  optimization_period_ =
+      std::chrono::milliseconds(configuration.value->optimization_period_ms);
+  plugin_class_ids_ = {
+      configuration.value->plugins.source.class_id,
+      configuration.value->plugins.loop_detector.class_id,
+      configuration.value->plugins.registration.class_id,
+      configuration.value->plugins.backend.class_id,
+      configuration.value->plugins.global_map.class_id,
+      configuration.value->plugins.projection.class_id,
+  };
   engine_ = std::move(candidate_engine);
   loaded_plugins_.emplace(std::move(candidate_plugins));
+  output_timer_ = create_wall_timer(std::chrono::milliseconds(100),
+                                    [this]() { publishRuntimeOutputs(true); });
+  output_timer_->cancel();
   RCLCPP_INFO(get_logger(), "configured transactional SLAM plugin set");
   return CallbackReturn::SUCCESS;
 }
@@ -403,8 +429,14 @@ SlamLifecycleNode::CallbackReturn SlamLifecycleNode::on_activate(
   Status status = invokeSource(source, "resetSession", [](auto& plugin) {
     return plugin.resetSession();
   });
+  if (status.isOk()) status = output_publishers_->activate();
+  if (status.isOk()) status = tf_publisher_->activate();
+  if (status.isOk()) status = diagnostics_publisher_->activate();
   if (status.isOk()) status = engine_->activate();
   if (status.isOk()) {
+    last_optimization_ =
+        std::chrono::steady_clock::now() - optimization_period_;
+    output_timer_->reset();
     accepting_frames_.store(true, std::memory_order_release);
     status = invokeSource(source, "start",
                           [](auto& plugin) { return plugin.start(); });
@@ -412,9 +444,19 @@ SlamLifecycleNode::CallbackReturn SlamLifecycleNode::on_activate(
   }
   if (!status.isOk()) {
     accepting_frames_.store(false, std::memory_order_release);
+    if (output_timer_) output_timer_->cancel();
     if (engine_->state() == EngineState::Active) {
       const Status rollback = engine_->deactivate();
       if (!rollback.isOk()) logFailure(rollback, "activate rollback");
+    }
+    if (diagnostics_publisher_ && diagnostics_publisher_->active()) {
+      static_cast<void>(diagnostics_publisher_->deactivate());
+    }
+    if (tf_publisher_ && tf_publisher_->active()) {
+      static_cast<void>(tf_publisher_->deactivate());
+    }
+    if (output_publishers_ && output_publishers_->active()) {
+      static_cast<void>(output_publishers_->deactivate());
     }
     logFailure(status, "activate");
     return CallbackReturn::FAILURE;
@@ -427,10 +469,27 @@ SlamLifecycleNode::CallbackReturn SlamLifecycleNode::on_deactivate(
     const rclcpp_lifecycle::State&) {
   if (!engine_ || !loaded_plugins_) return CallbackReturn::FAILURE;
   accepting_frames_.store(false, std::memory_order_release);
+  if (output_timer_) output_timer_->cancel();
   Status first_error = invokeSource(loaded_plugins_->source(), "stop",
                                     [](auto& plugin) { return plugin.stop(); });
   source_active_ = false;
+  preserveFirstError(first_error, engine_->flush());
+  const EngineOutputSnapshot before_optimization = engine_->outputSnapshot();
+  if (before_optimization.graph_dirty &&
+      engine_->state() == EngineState::Active) {
+    preserveFirstError(first_error, engine_->optimizeAndRebuild());
+  }
+  publishRuntimeOutputs(false);
   preserveFirstError(first_error, engine_->deactivate());
+  if (diagnostics_publisher_ && diagnostics_publisher_->active()) {
+    preserveFirstError(first_error, diagnostics_publisher_->deactivate());
+  }
+  if (tf_publisher_ && tf_publisher_->active()) {
+    preserveFirstError(first_error, tf_publisher_->deactivate());
+  }
+  if (output_publishers_ && output_publishers_->active()) {
+    preserveFirstError(first_error, output_publishers_->deactivate());
+  }
   if (!first_error.isOk()) {
     logFailure(first_error, "deactivate");
     return CallbackReturn::ERROR;
@@ -441,6 +500,7 @@ SlamLifecycleNode::CallbackReturn SlamLifecycleNode::on_deactivate(
 
 Status SlamLifecycleNode::teardownRuntime(bool stop_active) noexcept {
   accepting_frames_.store(false, std::memory_order_release);
+  if (output_timer_) output_timer_->cancel();
   Status first_error = Status::okStatus();
   try {
     if (loaded_plugins_ && source_active_ && stop_active) {
@@ -452,6 +512,15 @@ Status SlamLifecycleNode::teardownRuntime(bool stop_active) noexcept {
     }
     if (engine_ && engine_->state() == EngineState::Active && stop_active) {
       preserveFirstError(first_error, engine_->deactivate());
+    }
+    if (diagnostics_publisher_ && diagnostics_publisher_->active()) {
+      preserveFirstError(first_error, diagnostics_publisher_->deactivate());
+    }
+    if (tf_publisher_ && tf_publisher_->active()) {
+      preserveFirstError(first_error, tf_publisher_->deactivate());
+    }
+    if (output_publishers_ && output_publishers_->active()) {
+      preserveFirstError(first_error, output_publishers_->deactivate());
     }
     if (loaded_plugins_) {
       preserveFirstError(first_error,
@@ -470,6 +539,8 @@ Status SlamLifecycleNode::teardownRuntime(bool stop_active) noexcept {
     }
     engine_.reset();
     loaded_plugins_.reset();
+    output_timer_.reset();
+    plugin_class_ids_ = PluginClassIds{};
   } catch (const std::exception& exception) {
     preserveFirstError(first_error,
                        Status::error(ErrorCode::InternalError, "slam_node",
@@ -519,6 +590,92 @@ void SlamLifecycleNode::acceptFrame(LocalMapFrame frame) noexcept {
     logFailure(Status::error(ErrorCode::InternalError, "slam_node", "feed",
                              "unknown exception"),
                "feed");
+  }
+}
+
+DiagnosticsInput SlamLifecycleNode::diagnosticsInput(
+    const EngineOutputSnapshot& snapshot, const rclcpp::Time& now) noexcept {
+  DiagnosticsInput input;
+  switch (operating_mode_) {
+    case OperatingMode::Mapping:
+      input.mode = slam_interfaces::msg::SystemStatus::MODE_MAPPING;
+      break;
+    case OperatingMode::Localization:
+      input.mode = slam_interfaces::msg::SystemStatus::MODE_LOCALIZATION;
+      break;
+    case OperatingMode::Validation:
+      input.mode = slam_interfaces::msg::SystemStatus::MODE_VALIDATION;
+      break;
+  }
+  input.lifecycle_state = get_current_state().id();
+  input.frames = frame_names_;
+  input.snapshot = snapshot;
+  input.plugin_class_ids = plugin_class_ids_;
+  if (loaded_plugins_ && loaded_plugins_->source().plugin) {
+    try {
+      input.source_health = loaded_plugins_->source().plugin->health();
+    } catch (...) {
+      input.source_health.state = HealthState::Error;
+      input.source_health.last_error = ErrorCode::InternalError;
+      input.source_health.message = "source health() threw an exception";
+    }
+  }
+  input.tf_available = tf_publisher_ && tf_publisher_->hasPublished();
+  if (input.tf_available) {
+    input.tf_age_ms =
+        (now - tf_publisher_->lastPublishTime()).nanoseconds() / 1'000'000LL;
+  }
+  return input;
+}
+
+void SlamLifecycleNode::publishRuntimeOutputs(
+    bool allow_optimization) noexcept {
+  if (!engine_ || !output_publishers_ || !output_publishers_->active() ||
+      !tf_publisher_ || !tf_publisher_->active() || !diagnostics_publisher_ ||
+      !diagnostics_publisher_->active()) {
+    return;
+  }
+  try {
+    EngineOutputSnapshot snapshot = engine_->outputSnapshot();
+    const auto steady_now = std::chrono::steady_clock::now();
+    if (allow_optimization && engine_->state() == EngineState::Active &&
+        snapshot.graph_dirty &&
+        steady_now - last_optimization_ >= optimization_period_) {
+      const Status optimized = engine_->optimizeAndRebuild();
+      last_optimization_ = steady_now;
+      if (!optimized.isOk()) {
+        logFailure(optimized, "periodic optimize");
+      }
+      snapshot = engine_->outputSnapshot();
+    }
+
+    const rclcpp::Time now = get_clock()->now();
+    if (now.nanoseconds() <= 0) return;
+    auto converted = makeRosOutputBatch(snapshot, frame_names_, now);
+    if (!converted.ok()) {
+      logFailure(converted.status, "publish outputs");
+    } else {
+      const Status published = output_publishers_->publish(*converted.value);
+      if (!published.isOk()) logFailure(published, "publish outputs");
+      if (converted.value->map_to_odom.has_value()) {
+        const Status tf_status =
+            tf_publisher_->publish(*converted.value->map_to_odom);
+        if (!tf_status.isOk()) logFailure(tf_status, "publish TF");
+      }
+    }
+    const Status diagnostic_status =
+        diagnostics_publisher_->publish(diagnosticsInput(snapshot, now), now);
+    if (!diagnostic_status.isOk()) {
+      logFailure(diagnostic_status, "publish diagnostics");
+    }
+  } catch (const std::exception& exception) {
+    logFailure(Status::error(ErrorCode::InternalError, "slam_node",
+                             "publishRuntimeOutputs", exception.what()),
+               "publish outputs");
+  } catch (...) {
+    logFailure(Status::error(ErrorCode::InternalError, "slam_node",
+                             "publishRuntimeOutputs", "unknown exception"),
+               "publish outputs");
   }
 }
 

@@ -8,6 +8,7 @@
 
   <buildtool_depend>ament_cmake</buildtool_depend>
   <depend>pluginlib</depend>
+  <depend>rclcpp_lifecycle</depend>
   <depend>slam_core_api</depend>
   <depend>slam_ros_api</depend>
 

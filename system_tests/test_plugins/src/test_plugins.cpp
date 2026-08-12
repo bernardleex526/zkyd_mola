@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <mutex>
 #include <pluginlib/class_list_macros.hpp>
+#include <rclcpp_lifecycle/lifecycle_node.hpp>
 #include <string>
 #include <utility>
 #include <vector>
@@ -98,10 +99,39 @@ class TestSource final : public LmrSourcePlugin {
     return Status::okStatus();
   }
   Status configure(const ParameterMap& parameters) override {
+    const auto emit = parameters.find("emit_test_frames");
+    if (emit != parameters.end()) {
+      const auto* value = std::get_if<bool>(&emit->second);
+      if (value == nullptr) {
+        return Status::error(ErrorCode::InvalidConfig, "test_source",
+                             "configure", "emit_test_frames must be bool");
+      }
+      emit_test_frames_ = *value;
+    }
     return lifecycle_.configure(parameters);
   }
   Status resetSession() override { return lifecycle_.resetSession(); }
-  Status start() override { return lifecycle_.start(); }
+  Status start() override {
+    const Status status = lifecycle_.start();
+    if (!status.isOk() || !emit_test_frames_ || !callback_ ||
+        node_ == nullptr) {
+      return status;
+    }
+    const TimestampNs first_stamp = node_->now().nanoseconds();
+    for (KeyframeId id = 1; id <= 2; ++id) {
+      LocalMapFrame frame;
+      frame.keyframe_id = id;
+      frame.timestamp_ns =
+          first_stamp + static_cast<TimestampNs>(id - 1) * 100'000'000LL;
+      frame.odom_frame = "odom";
+      frame.base_frame = "base_link";
+      frame.cloud_frame = "body";
+      frame.T_odom_base.t.x() = static_cast<double>(id);
+      frame.local_cloud.points.push_back({0.5F, 0.0F, 0.0F, 1.0F});
+      callback_(std::move(frame));
+    }
+    return status;
+  }
   Status stop() override { return lifecycle_.stop(); }
   ModuleHealth health() const override { return lifecycle_.health(); }
   Status setFrameCallback(FrameCallback callback) override {
@@ -114,6 +144,7 @@ class TestSource final : public LmrSourcePlugin {
   Lifecycle lifecycle_{"source"};
   rclcpp_lifecycle::LifecycleNode* node_ = nullptr;
   FrameCallback callback_;
+  bool emit_test_frames_ = false;
 };
 
 class TestDetector : public LoopDetectorPlugin {
@@ -177,11 +208,16 @@ class TestBackend : public BackendPlugin {
   Status configure(const ParameterMap& parameters) override {
     return lifecycle_.configure(parameters);
   }
-  Status resetSession() override { return lifecycle_.resetSession(); }
+  Status resetSession() override {
+    keyframes_.clear();
+    revision_ = 0;
+    return lifecycle_.resetSession();
+  }
   Status start() override { return lifecycle_.start(); }
   Status stop() override { return lifecycle_.stop(); }
   ModuleHealth health() const override { return lifecycle_.health(); }
-  Status addKeyframe(const LocalMapFrame&) override {
+  Status addKeyframe(const LocalMapFrame& frame) override {
+    keyframes_.push_back(frame);
     return Status::okStatus();
   }
   Status addConstraint(const RelativeConstraint&) override {
@@ -189,12 +225,19 @@ class TestBackend : public BackendPlugin {
   }
   Result<TrajectoryRevision> optimize() override {
     TrajectoryRevision result;
-    result.revision_id = 1;
+    result.revision_id = ++revision_;
+    for (const LocalMapFrame& frame : keyframes_) {
+      Pose3D pose = frame.T_odom_base;
+      pose.t.x() += 100.0;
+      result.T_map_base_by_keyframe.emplace(frame.keyframe_id, pose);
+    }
     return Result<TrajectoryRevision>::success(result);
   }
 
  private:
   Lifecycle lifecycle_{"backend"};
+  std::vector<LocalMapFrame> keyframes_;
+  RevisionId revision_ = 0;
 };
 
 class BadApiBackend final : public TestBackend {
@@ -212,10 +255,26 @@ class TestGlobalMap final : public GlobalMapPlugin {
   Status start() override { return lifecycle_.start(); }
   Status stop() override { return lifecycle_.stop(); }
   ModuleHealth health() const override { return lifecycle_.health(); }
-  Result<MapRevision> rebuild(const std::vector<LocalMapFrame>&,
+  Result<MapRevision> rebuild(const std::vector<LocalMapFrame>& frames,
                               const TrajectoryRevision& trajectory) override {
     MapRevision result;
     result.revision_id = trajectory.revision_id;
+    result.frame_id = "map";
+    for (const LocalMapFrame& frame : frames) {
+      const auto pose =
+          trajectory.T_map_base_by_keyframe.find(frame.keyframe_id);
+      if (pose == trajectory.T_map_base_by_keyframe.end()) {
+        return Result<MapRevision>::failure(
+            Status::error(ErrorCode::InvalidData, "test_global_map", "rebuild",
+                          "trajectory pose is missing"));
+      }
+      for (PointXYZI point : frame.local_cloud.points) {
+        point.x += static_cast<float>(pose->second.t.x());
+        point.y += static_cast<float>(pose->second.t.y());
+        point.z += static_cast<float>(pose->second.t.z());
+        result.points.points.push_back(point);
+      }
+    }
     return Result<MapRevision>::success(result);
   }
 
@@ -236,6 +295,10 @@ class TestProjection final : public MapProjectionPlugin {
   Result<OccupancyGrid2D> project(const MapRevision& map) override {
     OccupancyGrid2D result;
     result.revision_id = map.revision_id;
+    result.frame_id = map.frame_id;
+    result.width = 1;
+    result.height = 1;
+    result.cells = {0};
     return Result<OccupancyGrid2D>::success(result);
   }
 

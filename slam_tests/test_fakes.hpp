@@ -1,11 +1,11 @@
 #pragma once
 
-#include "zkyd_mola/core/plugin.hpp"
-
 #include <chrono>
 #include <stdexcept>
 #include <thread>
 #include <utility>
+
+#include "zkyd_mola/core/plugin.hpp"
 
 namespace zkyd::test {
 
@@ -218,6 +218,8 @@ class FakeMapProjection final : public MapProjectionPlugin {
   FakePluginControl control;
   Result<OccupancyGrid2D> project_result =
       Result<OccupancyGrid2D>::success(OccupancyGrid2D{});
+  std::size_t project_calls = 0;
+  MapRevision last_map;
 
   std::uint32_t apiVersion() const override { return control.api_version; }
   Status configure(const ParameterMap&) override {
@@ -227,6 +229,8 @@ class FakeMapProjection final : public MapProjectionPlugin {
   }
   Status resetSession() override {
     ++control.reset_calls;
+    project_calls = 0;
+    last_map = MapRevision{};
     control.beforeCall();
     return control.reset_status;
   }
@@ -241,9 +245,16 @@ class FakeMapProjection final : public MapProjectionPlugin {
     return control.stop_status;
   }
   ModuleHealth health() const override { return control.module_health; }
-  Result<OccupancyGrid2D> project(const MapRevision&) override {
+  Result<OccupancyGrid2D> project(const MapRevision& map) override {
+    ++project_calls;
+    last_map = map;
     control.beforeCall();
-    return project_result;
+    Result<OccupancyGrid2D> result = project_result;
+    if (result.ok() && result.value->revision_id == 0U) {
+      result.value->revision_id = map.revision_id;
+      result.value->frame_id = map.frame_id;
+    }
+    return result;
   }
 };
 

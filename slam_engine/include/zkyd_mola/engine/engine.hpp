@@ -1,20 +1,28 @@
 #pragma once
 
-#include "zkyd_mola/core/plugin.hpp"
-#include "zkyd_mola/engine/engine_config.hpp"
-#include "zkyd_mola/engine/metrics.hpp"
-#include "zkyd_mola/engine/reorder_buffer.hpp"
-#include "zkyd_mola/engine/session_state.hpp"
-
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 
+#include "zkyd_mola/core/plugin.hpp"
+#include "zkyd_mola/engine/engine_config.hpp"
+#include "zkyd_mola/engine/metrics.hpp"
+#include "zkyd_mola/engine/outputs.hpp"
+#include "zkyd_mola/engine/reorder_buffer.hpp"
+#include "zkyd_mola/engine/session_state.hpp"
+
 namespace zkyd {
 
-enum class EngineState { Created, Configured, Inactive, Active, Finalized, Error };
+enum class EngineState {
+  Created,
+  Configured,
+  Inactive,
+  Active,
+  Finalized,
+  Error
+};
 
 template <typename Plugin>
 struct PluginInstance {
@@ -58,6 +66,7 @@ class Engine {
   EngineState state() const noexcept { return state_; }
   const SessionState& sessionState() const noexcept { return session_state_; }
   EngineMetrics metrics() const;
+  EngineOutputSnapshot outputSnapshot() const;
   PluginNames pluginNames() const;
 
  private:
@@ -78,6 +87,7 @@ class Engine {
   Result<TrajectoryRevision> executeBackendOptimize();
   Result<MapRevision> executeMapRebuild(std::vector<LocalMapFrame> frames,
                                         TrajectoryRevision trajectory);
+  Result<OccupancyGrid2D> executeMapProjection(MapRevision map);
   void recordLoopFailure(const Status& status, bool registration);
   void recordBackendFailure(const Status& status);
   void recordUnrecoverableTimeout(const Status& status);

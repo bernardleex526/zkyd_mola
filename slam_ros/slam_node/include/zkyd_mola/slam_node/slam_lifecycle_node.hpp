@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <optional>
 #include <rcl_interfaces/msg/set_parameters_result.hpp>
@@ -12,18 +13,14 @@
 
 #include "zkyd_mola/engine/engine.hpp"
 #include "zkyd_mola/plugin_loader/plugin_set_loader.hpp"
+#include "zkyd_mola/slam_node/diagnostics_publisher.hpp"
+#include "zkyd_mola/slam_node/output_publishers.hpp"
+#include "zkyd_mola/slam_node/ros_conversions.hpp"
+#include "zkyd_mola/slam_node/tf_publisher.hpp"
 
 namespace zkyd::slam_node {
 
 enum class OperatingMode { Mapping, Localization, Validation };
-
-struct FrameNames {
-  std::string map = "map";
-  std::string odom = "odom";
-  std::string base = "base_link";
-  std::string lidar = "lidar_link";
-  std::string imu = "imu_link";
-};
 
 class SlamLifecycleNode final : public rclcpp_lifecycle::LifecycleNode {
  public:
@@ -54,6 +51,7 @@ class SlamLifecycleNode final : public rclcpp_lifecycle::LifecycleNode {
     FrameNames frames;
     EngineConfig engine;
     plugin_loader::PluginAssembly plugins;
+    std::int64_t optimization_period_ms = 1000;
   };
 
   Result<RuntimeConfiguration> readRuntimeConfiguration() const;
@@ -64,14 +62,24 @@ class SlamLifecycleNode final : public rclcpp_lifecycle::LifecycleNode {
       const std::vector<rclcpp::Parameter>& parameters);
   Status teardownRuntime(bool stop_active) noexcept;
   void acceptFrame(LocalMapFrame frame) noexcept;
+  void publishRuntimeOutputs(bool allow_optimization) noexcept;
+  DiagnosticsInput diagnosticsInput(const EngineOutputSnapshot& snapshot,
+                                    const rclcpp::Time& now) noexcept;
   void logFailure(const Status& status, const char* transition) const;
 
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr
       parameter_callback_;
   std::unique_ptr<Engine> engine_;
   std::optional<plugin_loader::LoadedPluginSet> loaded_plugins_;
+  std::unique_ptr<OutputPublishers> output_publishers_;
+  std::unique_ptr<TfPublisher> tf_publisher_;
+  std::unique_ptr<DiagnosticsPublisher> diagnostics_publisher_;
+  rclcpp::TimerBase::SharedPtr output_timer_;
+  PluginClassIds plugin_class_ids_;
   OperatingMode operating_mode_ = OperatingMode::Mapping;
   FrameNames frame_names_;
+  std::chrono::milliseconds optimization_period_{1000};
+  std::chrono::steady_clock::time_point last_optimization_;
   std::atomic<bool> accepting_frames_{false};
   bool source_active_ = false;
 };

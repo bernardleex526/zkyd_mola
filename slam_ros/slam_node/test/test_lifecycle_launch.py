@@ -11,6 +11,7 @@ import launch_testing.asserts
 import lifecycle_msgs.msg
 import pytest
 import rclpy
+from lifecycle_msgs.msg import State, TransitionEvent
 from lifecycle_msgs.srv import ChangeState, GetState
 from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
 from rcl_interfaces.srv import SetParameters
@@ -100,6 +101,13 @@ class TestLifecycleContract(unittest.TestCase):
         cls.set_parameters = cls.node.create_client(
             SetParameters, "/slam_node/set_parameters"
         )
+        cls.observed_state = None
+        cls.transition_events = cls.node.create_subscription(
+            TransitionEvent,
+            "/slam_node/transition_event",
+            lambda message: setattr(cls, "observed_state", message.goal_state.id),
+            10,
+        )
         for client in (cls.change_state, cls.get_state, cls.set_parameters):
             assert client.wait_for_service(timeout_sec=15.0)
         time.sleep(0.5)
@@ -117,12 +125,44 @@ class TestLifecycleContract(unittest.TestCase):
         return future.result()
 
     def _transition(self, transition_id: int, expected_success: bool = True):
+        expected_state = {
+            lifecycle_msgs.msg.Transition.TRANSITION_CONFIGURE: (
+                State.PRIMARY_STATE_INACTIVE
+                if expected_success
+                else State.PRIMARY_STATE_UNCONFIGURED
+            ),
+            lifecycle_msgs.msg.Transition.TRANSITION_ACTIVATE: (
+                State.PRIMARY_STATE_ACTIVE
+            ),
+            lifecycle_msgs.msg.Transition.TRANSITION_DEACTIVATE: (
+                State.PRIMARY_STATE_INACTIVE
+            ),
+            lifecycle_msgs.msg.Transition.TRANSITION_CLEANUP: (
+                State.PRIMARY_STATE_UNCONFIGURED
+            ),
+        }[transition_id]
+        type(self).observed_state = None
         request = ChangeState.Request()
         request.transition.id = transition_id
-        response = self._call(self.change_state, request)
-        self.assertEqual(response.success, expected_success)
+        future = self.change_state.call_async(request)
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline:
+            rclpy.spin_once(self.node, timeout_sec=0.05)
+            if future.done():
+                self.assertIsNotNone(future.result())
+                self.assertEqual(future.result().success, expected_success)
+                return
+            if self.observed_state == expected_state:
+                future.cancel()
+                return
+        self.fail(
+            f"transition {transition_id} produced neither a response nor "
+            f"state {expected_state}; last state was {self.observed_state}"
+        )
 
     def _state(self) -> int:
+        if self.observed_state is not None:
+            return self.observed_state
         response = self._call(self.get_state, GetState.Request())
         return response.current_state.id
 

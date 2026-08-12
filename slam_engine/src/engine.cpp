@@ -1,5 +1,4 @@
 #include "zkyd_mola/engine/engine.hpp"
-#include "zkyd_mola/engine/bounded_queue.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -13,6 +12,8 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#include "zkyd_mola/engine/bounded_queue.hpp"
 
 namespace zkyd {
 namespace {
@@ -209,6 +210,7 @@ struct Engine::Runtime {
   std::string timed_out_module;
   bool lifecycle_stopped = false;
   EngineMetrics metrics;
+  EngineOutputSnapshot output;
 };
 
 Engine::Engine() : runtime_(std::make_shared<Runtime>()) {}
@@ -301,6 +303,7 @@ Status Engine::activate() {
   {
     std::lock_guard<std::mutex> lock(runtime_->mutex);
     runtime_->metrics = EngineMetrics{};
+    runtime_->output = EngineOutputSnapshot{};
     runtime_->pending_loop_constraints.clear();
     runtime_->timed_out_calls.clear();
     runtime_->unrecoverable_timeout = false;
@@ -380,9 +383,17 @@ Status Engine::feed(const LocalMapFrame& frame) {
     } else if (result.status.operation == "rejectDuplicateFrame") {
       ++session_state_.duplicate_frames_rejected;
     }
+    {
+      std::lock_guard<std::mutex> lock(runtime_->mutex);
+      runtime_->output.session_state = session_state_;
+    }
     return result.status;
   }
   ++session_state_.accepted_frames;
+  {
+    std::lock_guard<std::mutex> lock(runtime_->mutex);
+    runtime_->output.session_state = session_state_;
+  }
   return commitFrames(*result.value);
 }
 
@@ -434,6 +445,11 @@ Status Engine::commitFrames(const std::vector<LocalMapFrame>& frames) {
     }
     previous_committed_frame_ = frame;
     committed_frames_.push_back(frame);
+    {
+      std::lock_guard<std::mutex> lock(runtime_->mutex);
+      runtime_->output.committed_frames.push_back(frame);
+      runtime_->output.graph_dirty = true;
+    }
     scheduleLoopQuery(frame);
   }
   return Status::okStatus();
@@ -458,6 +474,11 @@ Status Engine::drainLoopConstraints() {
       return status;
     }
     ++session_state_.loop_constraints;
+    {
+      std::lock_guard<std::mutex> lock(runtime_->mutex);
+      runtime_->output.accepted_loop_constraints.push_back(constraint);
+      runtime_->output.session_state = session_state_;
+    }
   }
   return Status::okStatus();
 }
@@ -604,6 +625,7 @@ void Engine::processLoopQuery(LocalMapFrame frame,
       {
         std::lock_guard<std::mutex> lock(runtime_->mutex);
         runtime_->pending_loop_constraints.push_back(std::move(constraint));
+        runtime_->output.graph_dirty = true;
       }
       break;
     }
@@ -819,6 +841,30 @@ Result<MapRevision> Engine::executeMapRebuild(std::vector<LocalMapFrame> frames,
   return result.get();
 }
 
+Result<OccupancyGrid2D> Engine::executeMapProjection(MapRevision map) {
+  const std::string projection_name = plugins_.projection.name;
+  const auto projection = plugins_.projection.plugin;
+  auto task = std::make_shared<std::packaged_task<Result<OccupancyGrid2D>()>>(
+      [projection, projection_name, map = std::move(map)]() {
+        return invokeResult<OccupancyGrid2D>(projection_name, "project", [&]() {
+          return projection->project(map);
+        });
+      });
+  std::future<Result<OccupancyGrid2D>> result = task->get_future();
+  if (!runtime_->map_queue.tryPush([task]() { (*task)(); })) {
+    return Result<OccupancyGrid2D>::failure(Status::error(
+        ErrorCode::QueueFull, projection_name, "enqueue", "map queue is full"));
+  }
+  const auto deadline = std::chrono::milliseconds(config_.plugin_deadline_ms);
+  if (result.wait_for(deadline) != std::future_status::ready) {
+    const Status timeout = Status::error(ErrorCode::Timeout, projection_name,
+                                         "project", "plugin deadline exceeded");
+    recordUnrecoverableTimeout(timeout);
+    return Result<OccupancyGrid2D>::failure(timeout);
+  }
+  return result.get();
+}
+
 void Engine::recordLoopFailure(const Status& status, bool registration) {
   std::lock_guard<std::mutex> lock(runtime_->mutex);
   if (registration) {
@@ -890,7 +936,32 @@ Status Engine::optimizeAndRebuild() {
                          "rebuild",
                          "map revision does not match trajectory revision");
   }
+  auto occupancy = executeMapProjection(*map.value);
+  if (!occupancy.ok()) {
+    {
+      std::lock_guard<std::mutex> lock(runtime_->mutex);
+      runtime_->metrics.projection_health = HealthState::Error;
+      runtime_->metrics.last_error = occupancy.status;
+    }
+    if (occupancy.status.code == ErrorCode::Timeout) {
+      state_ = EngineState::Error;
+    }
+    return occupancy.status;
+  }
+  if (occupancy.value->revision_id != map.value->revision_id) {
+    return Status::error(ErrorCode::InvalidData, plugins_.projection.name,
+                         "project",
+                         "occupancy revision does not match map revision");
+  }
   session_state_.map_revision = map.value->revision_id;
+  {
+    std::lock_guard<std::mutex> lock(runtime_->mutex);
+    runtime_->output.trajectory = std::move(*trajectory.value);
+    runtime_->output.map = std::move(*map.value);
+    runtime_->output.occupancy = std::move(*occupancy.value);
+    runtime_->output.session_state = session_state_;
+    runtime_->output.graph_dirty = false;
+  }
   return Status::okStatus();
 }
 
@@ -955,8 +1026,28 @@ PluginNames Engine::pluginNames() const {
 }
 
 EngineMetrics Engine::metrics() const {
-  std::lock_guard<std::mutex> lock(runtime_->mutex);
-  return runtime_->metrics;
+  EngineMetrics result;
+  {
+    std::lock_guard<std::mutex> lock(runtime_->mutex);
+    result = runtime_->metrics;
+  }
+  result.loop_queue_depth = runtime_->loop_queue.size();
+  result.backend_queue_depth = runtime_->backend_queue.size();
+  result.map_queue_depth = runtime_->map_queue.size();
+  return result;
+}
+
+EngineOutputSnapshot Engine::outputSnapshot() const {
+  EngineOutputSnapshot snapshot;
+  {
+    std::lock_guard<std::mutex> lock(runtime_->mutex);
+    snapshot = runtime_->output;
+    snapshot.metrics = runtime_->metrics;
+  }
+  snapshot.metrics.loop_queue_depth = runtime_->loop_queue.size();
+  snapshot.metrics.backend_queue_depth = runtime_->backend_queue.size();
+  snapshot.metrics.map_queue_depth = runtime_->map_queue.size();
+  return snapshot;
 }
 
 }  // namespace zkyd

@@ -3,16 +3,30 @@ project(slam_node VERSION 0.1.0 LANGUAGES CXX)
 
 find_package(ament_cmake REQUIRED)
 find_package(ament_index_cpp REQUIRED)
+find_package(diagnostic_msgs REQUIRED)
+find_package(geometry_msgs REQUIRED)
 find_package(lifecycle_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
 find_package(rcl_interfaces REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_lifecycle REQUIRED)
+find_package(sensor_msgs REQUIRED)
+find_package(slam_interfaces REQUIRED)
+find_package(tf2_msgs REQUIRED)
+find_package(tf2_ros REQUIRED)
+find_package(visualization_msgs REQUIRED)
 find_package(slam_core_api CONFIG REQUIRED)
 find_package(slam_engine CONFIG REQUIRED)
 find_package(slam_plugin_loader REQUIRED)
 find_package(slam_ros_api REQUIRED)
 
-add_library(slam_node_lib SHARED src/slam_lifecycle_node.cpp)
+add_library(slam_node_lib SHARED
+  src/diagnostics_publisher.cpp
+  src/output_publishers.cpp
+  src/ros_conversions.cpp
+  src/slam_lifecycle_node.cpp
+  src/tf_publisher.cpp
+)
 add_library(zkyd_mola::slam_node_lib ALIAS slam_node_lib)
 target_compile_features(slam_node_lib PUBLIC cxx_std_17)
 target_include_directories(slam_node_lib PUBLIC
@@ -27,10 +41,18 @@ target_link_libraries(slam_node_lib
 )
 ament_target_dependencies(slam_node_lib
   ament_index_cpp
+  diagnostic_msgs
+  geometry_msgs
   lifecycle_msgs
+  nav_msgs
   rcl_interfaces
   rclcpp
   rclcpp_lifecycle
+  sensor_msgs
+  slam_interfaces
+  tf2_msgs
+  tf2_ros
+  visualization_msgs
 )
 
 add_executable(slam_node src/main.cpp)
@@ -40,6 +62,7 @@ ament_target_dependencies(slam_node rclcpp rclcpp_lifecycle)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  find_package(ament_cmake_pytest REQUIRED)
   find_package(launch_testing_ament_cmake REQUIRED)
   find_package(test_plugins REQUIRED)
 
@@ -58,11 +81,48 @@ if(BUILD_TESTING)
     rclcpp_lifecycle
   )
 
+  ament_add_gtest(test_ros_conversions test/test_ros_conversions.cpp)
+  target_compile_features(test_ros_conversions PRIVATE cxx_std_17)
+  target_link_libraries(test_ros_conversions slam_node_lib)
+  ament_target_dependencies(test_ros_conversions
+    geometry_msgs
+    nav_msgs
+    rclcpp
+    sensor_msgs
+  )
+
+  ament_add_gtest(test_output_publishers test/test_output_publishers.cpp)
+  target_compile_features(test_output_publishers PRIVATE cxx_std_17)
+  target_link_libraries(test_output_publishers slam_node_lib)
+  ament_target_dependencies(test_output_publishers
+    diagnostic_msgs
+    geometry_msgs
+    nav_msgs
+    rclcpp
+    rclcpp_lifecycle
+    sensor_msgs
+    slam_interfaces
+    tf2_msgs
+  )
+
+  ament_add_pytest_test(test_tf_authority
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../system_tests/ros/test_tf_authority.py
+    TIMEOUT 60
+  )
+
   add_launch_test(test/test_lifecycle_launch.py
     TARGET test_lifecycle_launch
     TIMEOUT 90
     ENV
       "ROS_DOMAIN_ID=87"
+      "ZKYD_MOLA_SOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/../.."
+  )
+
+  add_launch_test(test/test_outputs_launch.py
+    TARGET test_outputs_launch
+    TIMEOUT 90
+    ENV
+      "ROS_DOMAIN_ID=89"
       "ZKYD_MOLA_SOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/../.."
   )
 endif()
@@ -81,10 +141,18 @@ install(FILES ../../config/slam/mapping.yaml
 ament_export_targets(slam_nodeTargets HAS_LIBRARY_TARGET)
 ament_export_dependencies(
   ament_index_cpp
+  diagnostic_msgs
+  geometry_msgs
   lifecycle_msgs
+  nav_msgs
   rcl_interfaces
   rclcpp
   rclcpp_lifecycle
+  sensor_msgs
+  slam_interfaces
+  tf2_msgs
+  tf2_ros
+  visualization_msgs
   slam_core_api
   slam_engine
   slam_plugin_loader
