@@ -1,0 +1,42 @@
+<library path="test_plugins">
+  <class name="zkyd_mola_test/TestSource"
+         type="zkyd::test_plugins::TestSource"
+         base_class_type="zkyd::LmrSourcePlugin">
+    <description>Test LMR source.</description>
+  </class>
+  <class name="zkyd_mola_test/TestDetector"
+         type="zkyd::test_plugins::TestDetector"
+         base_class_type="zkyd::LoopDetectorPlugin">
+    <description>Test loop detector.</description>
+  </class>
+  <class name="zkyd_mola_test/TestRegistration"
+         type="zkyd::test_plugins::TestRegistration"
+         base_class_type="zkyd::RegistrationPlugin">
+    <description>Test registration.</description>
+  </class>
+  <class name="zkyd_mola_test/TestBackend"
+         type="zkyd::test_plugins::TestBackend"
+         base_class_type="zkyd::BackendPlugin">
+    <description>Test backend.</description>
+  </class>
+  <class name="zkyd_mola_test/TestGlobalMap"
+         type="zkyd::test_plugins::TestGlobalMap"
+         base_class_type="zkyd::GlobalMapPlugin">
+    <description>Test global map.</description>
+  </class>
+  <class name="zkyd_mola_test/TestProjection"
+         type="zkyd::test_plugins::TestProjection"
+         base_class_type="zkyd::MapProjectionPlugin">
+    <description>Test map projection.</description>
+  </class>
+  <class name="zkyd_mola_test/BadApiBackend"
+         type="zkyd::test_plugins::BadApiBackend"
+         base_class_type="zkyd::BackendPlugin">
+    <description>Backend reporting an incompatible API version.</description>
+  </class>
+  <class name="zkyd_mola_test/WrongBase"
+         type="zkyd::test_plugins::TestDetector"
+         base_class_type="zkyd::BackendPlugin">
+    <description>Deliberately incorrect XML base declaration.</description>
+  </class>
+</library>

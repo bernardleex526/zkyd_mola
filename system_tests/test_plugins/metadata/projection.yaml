@@ -1,0 +1,5 @@
+class_id: zkyd_mola_test/TestProjection
+base_class: zkyd::MapProjectionPlugin
+api_version: 1
+capabilities: [occupancy]
+parameters: {}

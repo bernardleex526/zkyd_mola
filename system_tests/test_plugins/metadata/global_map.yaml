@@ -1,0 +1,5 @@
+class_id: zkyd_mola_test/TestGlobalMap
+base_class: zkyd::GlobalMapPlugin
+api_version: 1
+capabilities: [global_map]
+parameters: {}
