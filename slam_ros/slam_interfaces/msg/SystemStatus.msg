@@ -1,0 +1,30 @@
+uint8 MODE_MAPPING=0
+uint8 MODE_LOCALIZATION=1
+uint8 MODE_VALIDATION=2
+
+uint8 HEALTH_HEALTHY=0
+uint8 HEALTH_DEGRADED=1
+uint8 HEALTH_ERROR=2
+
+std_msgs/Header header
+uint8 mode
+uint8 lifecycle_state
+uint64 trajectory_revision
+uint64 map_revision
+uint8 health
+string health_message
+
+uint64 accepted_frames
+uint64 late_frame_dropped
+uint64 duplicate_frames_rejected
+uint64 loop_query_dropped
+uint64 loop_candidates
+uint64 loop_registration_rejected
+uint64 loop_constraints
+
+string source_plugin_class_id
+string detector_plugin_class_id
+string registration_plugin_class_id
+string backend_plugin_class_id
+string global_map_plugin_class_id
+string projection_plugin_class_id

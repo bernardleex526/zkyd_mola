@@ -1,0 +1,5 @@
+string absolute_path
+---
+bool success
+uint16 error_code
+string message

@@ -1,0 +1,2 @@
+# The repository root is a standalone CMake superbuild. ROS 2 packages are
+# exposed through the WSL workspace package mirror created by the setup script.
