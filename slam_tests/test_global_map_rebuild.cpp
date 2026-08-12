@@ -1,7 +1,9 @@
 #include <gtest/gtest.h>
 
 #include "test_fakes.hpp"
+#ifdef ZKYD_ENABLE_GTSAM_TESTS
 #include "zkyd_mola/backend_gtsam/gtsam_backend.hpp"
+#endif
 #include "zkyd_mola/engine/engine.hpp"
 #include "zkyd_mola/map_voxel/voxel_global_map.hpp"
 
@@ -153,6 +155,7 @@ TEST(GlobalMapRebuild, EngineConsumesOnlyIncreasingTrajectoryRevisions) {
   EXPECT_EQ(engine.sessionState().map_revision, 2u);
 }
 
+#ifdef ZKYD_ENABLE_GTSAM_TESTS
 TEST(GlobalMapRebuild, RealBackendAndMapRunThroughEngineWorkers) {
   Engine engine;
   EngineConfig config;
@@ -182,3 +185,4 @@ TEST(GlobalMapRebuild, RealBackendAndMapRunThroughEngineWorkers) {
   ASSERT_EQ(snapshot->points.points.size(), 1u);
   EXPECT_NEAR(snapshot->points.points.front().x, 1.0F, 1e-5F);
 }
+#endif
