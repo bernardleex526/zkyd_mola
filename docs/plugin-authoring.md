@@ -116,4 +116,3 @@ PluginSetLoader / ClassLoader
 - 有错误 base、错误 API、缺少 XML、无效参数等失败测试，且失败发生在 activate 之前。
 - 两套配置通过“销毁后重建”证明 class ID、实例名和参数行为确实切换。
 - 在缺少该插件重依赖时，core、Engine 和其他插件仍可构建及测试。
-
