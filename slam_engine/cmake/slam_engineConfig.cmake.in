@@ -1,0 +1,8 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(slam_core_api CONFIG)
+find_dependency(yaml-cpp)
+
+include("${CMAKE_CURRENT_LIST_DIR}/slam_engineTargets.cmake")
+check_required_components(slam_engine)
