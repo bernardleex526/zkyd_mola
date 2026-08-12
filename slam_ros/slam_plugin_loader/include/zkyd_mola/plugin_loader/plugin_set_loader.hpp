@@ -55,6 +55,9 @@ class LoadedPluginSet {
   const std::vector<LoadedPluginDiagnostic>& diagnostics() const noexcept {
     return diagnostics_;
   }
+  std::weak_ptr<const PluginLoaderBundle> loaderLifetime() const noexcept {
+    return loaders_;
+  }
 
  private:
   // Declared first so it is destroyed last. pluginlib class loaders must

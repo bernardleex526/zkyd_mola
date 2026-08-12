@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -136,4 +137,24 @@ TEST(PluginSetLoader, FailureReturnsNoPartiallyLoadedSet) {
   EXPECT_EQ(bad_api_result.status.code, ErrorCode::PluginApiMismatch);
   EXPECT_FALSE(wrong_base_result.ok());
   EXPECT_FALSE(wrong_base_result.value.has_value());
+}
+
+TEST(PluginSetLoader, EscapedInstanceKeepsItsClassLoadersAlive) {
+  std::weak_ptr<const PluginLoaderBundle> loader_lifetime;
+  std::shared_ptr<BackendPlugin> escaped_backend;
+  {
+    PluginSetLoader loader;
+    const auto loaded = loader.load(validAssembly());
+    ASSERT_TRUE(loaded.ok()) << loaded.status.message;
+
+    loader_lifetime = loaded.value->loaderLifetime();
+    escaped_backend = loaded.value->plugins().backend.plugin;
+  }
+
+  ASSERT_TRUE(escaped_backend);
+  EXPECT_FALSE(loader_lifetime.expired());
+  EXPECT_EQ(escaped_backend->health().state, HealthState::Healthy);
+
+  escaped_backend.reset();
+  EXPECT_TRUE(loader_lifetime.expired());
 }

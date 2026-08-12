@@ -15,10 +15,28 @@ Status invalidSpec(const PluginLoadSpec& spec, std::string message) {
                        std::move(message));
 }
 
+template <typename Base>
+struct LoaderRetainedInstance {
+  // Destruction is reverse declaration order: plugin first, loaders last.
+  std::shared_ptr<PluginLoaderBundle> loaders;
+  std::shared_ptr<Base> plugin;
+};
+
+template <typename Base>
+std::shared_ptr<Base> retainLoaders(
+    std::shared_ptr<Base> plugin,
+    const std::shared_ptr<PluginLoaderBundle>& loaders) {
+  Base* const object = plugin.get();
+  auto retained = std::make_shared<LoaderRetainedInstance<Base>>();
+  retained->loaders = loaders;
+  retained->plugin = std::move(plugin);
+  return std::shared_ptr<Base>{retained, object};
+}
+
 template <typename Base, typename Loader>
-Result<PluginInstance<Base>> loadOne(const PluginLoadSpec& spec,
-                                     const std::string& expected_base,
-                                     Loader& loader) {
+Result<PluginInstance<Base>> loadOne(
+    const PluginLoadSpec& spec, const std::string& expected_base,
+    Loader& loader, const std::shared_ptr<PluginLoaderBundle>& loaders) {
   if (spec.instance_name.empty() || spec.class_id.empty() ||
       spec.manifest_path.empty()) {
     return Result<PluginInstance<Base>>::failure(invalidSpec(
@@ -60,7 +78,7 @@ Result<PluginInstance<Base>> loadOne(const PluginLoadSpec& spec,
   PluginInstance<Base> instance;
   instance.name = spec.instance_name;
   instance.parameters = std::move(*parameters.value);
-  instance.plugin = std::move(*plugin.value);
+  instance.plugin = retainLoaders(std::move(*plugin.value), loaders);
   return Result<PluginInstance<Base>>::success(std::move(instance));
 }
 
@@ -80,32 +98,35 @@ PluginSetLoader::PluginSetLoader()
 
 Result<LoadedPluginSet> PluginSetLoader::load(const PluginAssembly& assembly) {
   auto source = loadOne<LmrSourcePlugin>(assembly.source, kLmrSourceBaseClass,
-                                         loaders_->source);
+                                         loaders_->source, loaders_);
   if (!source.ok()) {
     return Result<LoadedPluginSet>::failure(std::move(source.status));
   }
   auto loop_detector = loadOne<LoopDetectorPlugin>(
-      assembly.loop_detector, kLoopDetectorBaseClass, loaders_->loop_detector);
+      assembly.loop_detector, kLoopDetectorBaseClass, loaders_->loop_detector,
+      loaders_);
   if (!loop_detector.ok()) {
     return Result<LoadedPluginSet>::failure(std::move(loop_detector.status));
   }
-  auto registration = loadOne<RegistrationPlugin>(
-      assembly.registration, kRegistrationBaseClass, loaders_->registration);
+  auto registration =
+      loadOne<RegistrationPlugin>(assembly.registration, kRegistrationBaseClass,
+                                  loaders_->registration, loaders_);
   if (!registration.ok()) {
     return Result<LoadedPluginSet>::failure(std::move(registration.status));
   }
   auto backend = loadOne<BackendPlugin>(assembly.backend, kBackendBaseClass,
-                                        loaders_->backend);
+                                        loaders_->backend, loaders_);
   if (!backend.ok()) {
     return Result<LoadedPluginSet>::failure(std::move(backend.status));
   }
   auto global_map = loadOne<GlobalMapPlugin>(
-      assembly.global_map, kGlobalMapBaseClass, loaders_->global_map);
+      assembly.global_map, kGlobalMapBaseClass, loaders_->global_map, loaders_);
   if (!global_map.ok()) {
     return Result<LoadedPluginSet>::failure(std::move(global_map.status));
   }
-  auto projection = loadOne<MapProjectionPlugin>(
-      assembly.projection, kMapProjectionBaseClass, loaders_->projection);
+  auto projection =
+      loadOne<MapProjectionPlugin>(assembly.projection, kMapProjectionBaseClass,
+                                   loaders_->projection, loaders_);
   if (!projection.ok()) {
     return Result<LoadedPluginSet>::failure(std::move(projection.status));
   }
