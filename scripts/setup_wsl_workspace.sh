@@ -46,6 +46,7 @@ fi
 # package-bearing top-level directories through a layout-compatible link farm.
 mkdir -p "$package_mirror"
 for relative_dir in \
+    config \
     slam_core_api \
     slam_engine \
     slam_plugins \

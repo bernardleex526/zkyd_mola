@@ -1,0 +1,79 @@
+#pragma once
+
+#include <atomic>
+#include <memory>
+#include <optional>
+#include <rcl_interfaces/msg/set_parameters_result.hpp>
+#include <rclcpp/node_options.hpp>
+#include <rclcpp/parameter.hpp>
+#include <rclcpp_lifecycle/lifecycle_node.hpp>
+#include <string>
+#include <vector>
+
+#include "zkyd_mola/engine/engine.hpp"
+#include "zkyd_mola/plugin_loader/plugin_set_loader.hpp"
+
+namespace zkyd::slam_node {
+
+enum class OperatingMode { Mapping, Localization, Validation };
+
+struct FrameNames {
+  std::string map = "map";
+  std::string odom = "odom";
+  std::string base = "base_link";
+  std::string lidar = "lidar_link";
+  std::string imu = "imu_link";
+};
+
+class SlamLifecycleNode final : public rclcpp_lifecycle::LifecycleNode {
+ public:
+  explicit SlamLifecycleNode(
+      const rclcpp::NodeOptions& options = rclcpp::NodeOptions());
+  ~SlamLifecycleNode() noexcept override;
+
+  OperatingMode operatingMode() const noexcept { return operating_mode_; }
+  const FrameNames& frameNames() const noexcept { return frame_names_; }
+
+ protected:
+  CallbackReturn on_configure(
+      const rclcpp_lifecycle::State& previous_state) override;
+  CallbackReturn on_activate(
+      const rclcpp_lifecycle::State& previous_state) override;
+  CallbackReturn on_deactivate(
+      const rclcpp_lifecycle::State& previous_state) override;
+  CallbackReturn on_cleanup(
+      const rclcpp_lifecycle::State& previous_state) override;
+  CallbackReturn on_shutdown(
+      const rclcpp_lifecycle::State& previous_state) override;
+  CallbackReturn on_error(
+      const rclcpp_lifecycle::State& previous_state) override;
+
+ private:
+  struct RuntimeConfiguration {
+    OperatingMode mode = OperatingMode::Mapping;
+    FrameNames frames;
+    EngineConfig engine;
+    plugin_loader::PluginAssembly plugins;
+  };
+
+  Result<RuntimeConfiguration> readRuntimeConfiguration() const;
+  Result<plugin_loader::PluginLoadSpec> readPluginSpec(
+      const std::string& role) const;
+  Result<std::string> resolveManifestPath(const std::string& value) const;
+  rcl_interfaces::msg::SetParametersResult validateParameterChange(
+      const std::vector<rclcpp::Parameter>& parameters);
+  Status teardownRuntime(bool stop_active) noexcept;
+  void acceptFrame(LocalMapFrame frame) noexcept;
+  void logFailure(const Status& status, const char* transition) const;
+
+  rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr
+      parameter_callback_;
+  std::unique_ptr<Engine> engine_;
+  std::optional<plugin_loader::LoadedPluginSet> loaded_plugins_;
+  OperatingMode operating_mode_ = OperatingMode::Mapping;
+  FrameNames frame_names_;
+  std::atomic<bool> accepting_frames_{false};
+  bool source_active_ = false;
+};
+
+}  // namespace zkyd::slam_node

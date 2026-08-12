@@ -1,0 +1,93 @@
+cmake_minimum_required(VERSION 3.16)
+project(slam_node VERSION 0.1.0 LANGUAGES CXX)
+
+find_package(ament_cmake REQUIRED)
+find_package(ament_index_cpp REQUIRED)
+find_package(lifecycle_msgs REQUIRED)
+find_package(rcl_interfaces REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(rclcpp_lifecycle REQUIRED)
+find_package(slam_core_api CONFIG REQUIRED)
+find_package(slam_engine CONFIG REQUIRED)
+find_package(slam_plugin_loader REQUIRED)
+find_package(slam_ros_api REQUIRED)
+
+add_library(slam_node_lib SHARED src/slam_lifecycle_node.cpp)
+add_library(zkyd_mola::slam_node_lib ALIAS slam_node_lib)
+target_compile_features(slam_node_lib PUBLIC cxx_std_17)
+target_include_directories(slam_node_lib PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(slam_node_lib
+  zkyd_mola::slam_core_api
+  zkyd_mola::slam_engine
+  slam_plugin_loader::slam_plugin_loader
+  slam_ros_api::slam_ros_api
+)
+ament_target_dependencies(slam_node_lib
+  ament_index_cpp
+  lifecycle_msgs
+  rcl_interfaces
+  rclcpp
+  rclcpp_lifecycle
+)
+
+add_executable(slam_node src/main.cpp)
+target_compile_features(slam_node PRIVATE cxx_std_17)
+target_link_libraries(slam_node slam_node_lib)
+ament_target_dependencies(slam_node rclcpp rclcpp_lifecycle)
+
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  find_package(launch_testing_ament_cmake REQUIRED)
+  find_package(test_plugins REQUIRED)
+
+  ament_add_gtest(test_lifecycle test/test_lifecycle.cpp)
+  target_compile_features(test_lifecycle PRIVATE cxx_std_17)
+  target_compile_definitions(test_lifecycle PRIVATE
+    ZKYD_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../.."
+  )
+  target_link_libraries(test_lifecycle
+    slam_node_lib
+    test_plugins::test_plugins
+  )
+  ament_target_dependencies(test_lifecycle
+    lifecycle_msgs
+    rclcpp
+    rclcpp_lifecycle
+  )
+
+  add_launch_test(test/test_lifecycle_launch.py
+    TARGET test_lifecycle_launch
+    TIMEOUT 90
+    ENV
+      "ROS_DOMAIN_ID=87"
+      "ZKYD_MOLA_SOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/../.."
+  )
+endif()
+
+install(TARGETS slam_node_lib slam_node
+  EXPORT slam_nodeTargets
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION lib/${PROJECT_NAME}
+  INCLUDES DESTINATION include
+)
+install(DIRECTORY include/ DESTINATION include)
+install(FILES ../../config/slam/mapping.yaml
+  DESTINATION share/${PROJECT_NAME}/config
+)
+ament_export_targets(slam_nodeTargets HAS_LIBRARY_TARGET)
+ament_export_dependencies(
+  ament_index_cpp
+  lifecycle_msgs
+  rcl_interfaces
+  rclcpp
+  rclcpp_lifecycle
+  slam_core_api
+  slam_engine
+  slam_plugin_loader
+  slam_ros_api
+)
+ament_package()

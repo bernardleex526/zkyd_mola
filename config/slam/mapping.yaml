@@ -1,0 +1,66 @@
+slam_node:
+  ros__parameters:
+    mode: mapping
+    frames:
+      map: map
+      odom: odom
+      base: base_link
+      lidar: lidar_link
+      imu: imu_link
+    max_lateness_ms: 100
+    loop_queue_capacity: 32
+    backend_queue_capacity: 64
+    map_queue_capacity: 4
+    plugin_deadline_ms: 1000
+    loop_max_fitness: 0.35
+    loop_min_overlap: 0.30
+    plugins:
+      source:
+        name: front_end
+        type: zkyd_mola/FastLio2Adapter
+        manifest: package://fastlio2_adapter/plugin_description.yaml
+        required_capabilities: [local_map_frames]
+        params:
+          odometry_topic: /Odometry
+          local_cloud_topic: /cloud_registered_body
+          keyframe_distance_m: 1.0
+          keyframe_rotation_rad: 0.25
+          keyframe_max_interval_ms: 1000
+      detector:
+        name: loop_detector
+        type: zkyd_mola/ScanContextDetector
+        manifest: package://detector_scancontext/plugin_description.yaml
+        required_capabilities: [loop_candidates]
+        params: {}
+      registration:
+        name: loop_registration
+        type: zkyd_mola/Open3dGicpRegistration
+        manifest: package://registration_open3d/plugin_description.yaml
+        required_capabilities: [registration]
+        params:
+          max_correspondence_distance_m: 1.0
+          min_overlap: 0.30
+          max_fitness: 0.35
+      backend:
+        name: pose_graph
+        type: zkyd_mola/GtsamBackend
+        manifest: package://backend_gtsam/plugin_description.yaml
+        required_capabilities: [pose_graph]
+        params: {}
+      global_map:
+        name: global_voxel_map
+        type: zkyd_mola/VoxelGlobalMap
+        manifest: package://map_voxel/plugin_description.yaml
+        required_capabilities: [global_map]
+        params:
+          voxel_leaf_size_m: 0.10
+          t_base_cloud: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+      projection:
+        name: occupancy_projection
+        type: zkyd_mola/HeightFilteredProjection
+        manifest: package://projection_occupancy/plugin_description.yaml
+        required_capabilities: [occupancy]
+        params:
+          resolution_m: 0.05
+          min_height_m: -0.20
+          max_height_m: 1.50
