@@ -108,6 +108,7 @@ class TestSource final : public LmrSourcePlugin {
     callback_ = std::move(callback);
     return Status::okStatus();
   }
+  Pose3D baseToCloud() const override { return {}; }
 
  private:
   Lifecycle lifecycle_{"source"};

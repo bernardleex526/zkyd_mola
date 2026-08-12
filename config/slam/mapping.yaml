@@ -23,9 +23,19 @@ slam_node:
         params:
           odometry_topic: /Odometry
           local_cloud_topic: /cloud_registered_body
+          input_odom_frame: camera_init
+          input_base_frame: body
+          input_cloud_frame: body
+          odom_frame: odom
+          base_frame: base_link
+          cloud_frame: body
+          sync_window_ms: 50
+          message_timeout_ms: 200
+          queue_capacity: 100
           keyframe_distance_m: 1.0
           keyframe_rotation_rad: 0.25
           keyframe_max_interval_ms: 1000
+          t_base_cloud: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
       detector:
         name: loop_detector
         type: zkyd_mola/ScanContextDetector

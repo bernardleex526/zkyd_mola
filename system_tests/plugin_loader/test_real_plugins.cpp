@@ -73,7 +73,7 @@ PointCloud transformed(const PointCloud& cloud,
 
 }  // namespace
 
-TEST(RealPlugins, MetadataAndPluginlibExposeAllFiveAlgorithms) {
+TEST(RealPlugins, MetadataAndPluginlibExposeAllSixAlgorithms) {
   const struct ExpectedPlugin {
     const char* package_name;
     const char* class_id;
@@ -95,11 +95,21 @@ TEST(RealPlugins, MetadataAndPluginlibExposeAllFiveAlgorithms) {
     EXPECT_EQ(metadata.value->classId(), plugin.class_id);
   }
 
+  const std::string source_metadata =
+      std::string{ZKYD_SOURCE_DIR} +
+      "/slam_ros/fastlio2_adapter/plugin_description.yaml";
+  const auto parsed_source =
+      parsePluginMetadata(source_metadata, kLmrSourceBaseClass);
+  ASSERT_TRUE(parsed_source.ok()) << parsed_source.status.message;
+  EXPECT_EQ(parsed_source.value->classId(), "zkyd_mola/FastLio2Adapter");
+
+  SourcePluginLoader source_loader;
   BackendPluginLoader backend_loader;
   LoopDetectorPluginLoader detector_loader;
   RegistrationPluginLoader registration_loader;
   GlobalMapPluginLoader map_loader;
   MapProjectionPluginLoader projection_loader;
+  EXPECT_TRUE(loadRealPlugin(source_loader, "zkyd_mola/FastLio2Adapter"));
   EXPECT_TRUE(loadRealPlugin(backend_loader, expected[0].class_id));
   EXPECT_TRUE(loadRealPlugin(detector_loader, expected[1].class_id));
   EXPECT_TRUE(loadRealPlugin(registration_loader, expected[2].class_id));

@@ -17,6 +17,7 @@ class LmrSourcePlugin : public PluginBase {
   virtual Status attachNode(rclcpp_lifecycle::LifecycleNode& node) = 0;
   virtual Status detachNode() = 0;
   virtual Status setFrameCallback(FrameCallback callback) = 0;
+  virtual Pose3D baseToCloud() const = 0;
 };
 
 }  // namespace zkyd

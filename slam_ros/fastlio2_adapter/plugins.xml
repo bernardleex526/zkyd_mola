@@ -1,0 +1,7 @@
+<library path="fastlio2_adapter">
+  <class name="zkyd_mola/FastLio2Adapter"
+         type="zkyd::fastlio2_adapter::FastLio2Adapter"
+         base_class_type="zkyd::LmrSourcePlugin">
+    <description>FAST-LIO2 odometry/body-cloud adapter and canonical odom TF source.</description>
+  </class>
+</library>

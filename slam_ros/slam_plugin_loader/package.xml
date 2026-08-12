@@ -14,6 +14,7 @@
   <depend>yaml-cpp</depend>
   <test_depend>ament_cmake_gtest</test_depend>
   <test_depend>test_plugins</test_depend>
+  <test_depend>fastlio2_adapter</test_depend>
   <test_depend>backend_gtsam</test_depend>
   <test_depend>detector_scancontext</test_depend>
   <test_depend>registration_open3d</test_depend>

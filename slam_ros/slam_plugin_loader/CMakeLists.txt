@@ -41,6 +41,7 @@ if(BUILD_TESTING)
   )
 
   find_package(test_plugins REQUIRED)
+  find_package(fastlio2_adapter REQUIRED)
   find_package(backend_gtsam REQUIRED)
   find_package(detector_scancontext REQUIRED)
   find_package(registration_open3d REQUIRED)
