@@ -1,0 +1,14 @@
+class_id: zkyd_mola/VoxelGlobalMap
+base_class: zkyd::GlobalMapPlugin
+api_version: 1
+capabilities: [global_map, optimized_trajectory_rebuild]
+parameters:
+  voxel_leaf_size_m:
+    type: double
+    required: false
+    default: 0.1
+    minimum: 0.001
+  t_base_cloud:
+    type: double_array
+    required: false
+    default: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]

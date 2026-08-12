@@ -1,5 +1,9 @@
 #include "zkyd_mola/backend_gtsam/gtsam_backend.hpp"
 
+#ifdef ZKYD_ENABLE_PLUGINLIB_EXPORT
+#include <pluginlib/class_list_macros.hpp>
+#endif
+
 #include <gtsam/base/Matrix.h>
 #include <gtsam/geometry/Pose3.h>
 #include <gtsam/inference/Symbol.h>
@@ -274,3 +278,7 @@ std::size_t GtsamBackend::externalConstraintCount() const {
 }
 
 }  // namespace zkyd
+
+#ifdef ZKYD_ENABLE_PLUGINLIB_EXPORT
+PLUGINLIB_EXPORT_CLASS(zkyd::GtsamBackend, zkyd::BackendPlugin)
+#endif

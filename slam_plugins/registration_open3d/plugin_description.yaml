@@ -1,0 +1,36 @@
+class_id: zkyd_mola/Open3dGicpRegistration
+base_class: zkyd::RegistrationPlugin
+api_version: 1
+capabilities: [registration, generalized_icp, information_matrix]
+parameters:
+  max_correspondence_distance_m:
+    type: double
+    required: false
+    default: 1.0
+    minimum: 0.001
+  min_overlap:
+    type: double
+    required: false
+    default: 0.2
+    minimum: 0.0
+    maximum: 1.0
+  max_fitness:
+    type: double
+    required: false
+    default: 0.3
+    minimum: 0.0
+  max_iterations:
+    type: int64
+    required: false
+    default: 64
+    minimum: 1
+  relative_fitness:
+    type: double
+    required: false
+    default: 0.000001
+    minimum: 0.0
+  relative_rmse:
+    type: double
+    required: false
+    default: 0.000001
+    minimum: 0.0

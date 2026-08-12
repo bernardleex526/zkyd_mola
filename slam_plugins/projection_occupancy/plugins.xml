@@ -1,0 +1,7 @@
+<library path="projection_occupancy">
+  <class name="zkyd_mola/HeightFilteredProjection"
+         type="zkyd::HeightFilteredProjection"
+         base_class_type="zkyd::MapProjectionPlugin">
+    <description>Height-filtered 3D map to occupancy-grid projection.</description>
+  </class>
+</library>

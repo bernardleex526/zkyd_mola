@@ -26,6 +26,8 @@ inline constexpr char kMapProjectionBaseClass[] = "zkyd::MapProjectionPlugin";
 template <typename Base, const char* PackageName, const char* BaseClassName>
 class TypedPluginLoader {
  public:
+  using PluginType = Base;
+
   TypedPluginLoader()
       : loader_(std::make_unique<pluginlib::ClassLoader<Base>>(
             PackageName, BaseClassName)) {}

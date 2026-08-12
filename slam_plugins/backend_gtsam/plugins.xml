@@ -1,0 +1,7 @@
+<library path="backend_gtsam">
+  <class name="zkyd_mola/GtsamBackend"
+         type="zkyd::GtsamBackend"
+         base_class_type="zkyd::BackendPlugin">
+    <description>GTSAM pose-graph optimization backend.</description>
+  </class>
+</library>

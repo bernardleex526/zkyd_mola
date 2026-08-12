@@ -1,0 +1,24 @@
+class_id: zkyd_mola/HeightFilteredProjection
+base_class: zkyd::MapProjectionPlugin
+api_version: 1
+capabilities: [occupancy, height_filter]
+parameters:
+  resolution_m:
+    type: double
+    required: false
+    default: 0.05
+    minimum: 0.001
+  min_height_m:
+    type: double
+    required: false
+    default: -0.2
+  max_height_m:
+    type: double
+    required: false
+    default: 1.5
+  occupied_value:
+    type: int64
+    required: false
+    default: 100
+    minimum: 1
+    maximum: 100

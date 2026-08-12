@@ -1,5 +1,9 @@
 #include "zkyd_mola/map_voxel/voxel_global_map.hpp"
 
+#ifdef ZKYD_ENABLE_PLUGINLIB_EXPORT
+#include <pluginlib/class_list_macros.hpp>
+#endif
+
 #include <cmath>
 #include <mutex>
 #include <set>
@@ -197,3 +201,7 @@ std::shared_ptr<const MapRevision> VoxelGlobalMap::snapshot() const {
 }
 
 }  // namespace zkyd
+
+#ifdef ZKYD_ENABLE_PLUGINLIB_EXPORT
+PLUGINLIB_EXPORT_CLASS(zkyd::VoxelGlobalMap, zkyd::GlobalMapPlugin)
+#endif

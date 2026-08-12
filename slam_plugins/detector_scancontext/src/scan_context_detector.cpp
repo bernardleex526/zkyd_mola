@@ -1,5 +1,9 @@
 #include "zkyd_mola/detector_scancontext/scan_context_detector.hpp"
 
+#ifdef ZKYD_ENABLE_PLUGINLIB_EXPORT
+#include <pluginlib/class_list_macros.hpp>
+#endif
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -213,3 +217,7 @@ Result<std::vector<LoopCandidate>> ScanContextDetector::detect(
 }
 
 }  // namespace zkyd
+
+#ifdef ZKYD_ENABLE_PLUGINLIB_EXPORT
+PLUGINLIB_EXPORT_CLASS(zkyd::ScanContextDetector, zkyd::LoopDetectorPlugin)
+#endif

@@ -40,6 +40,11 @@ if(BUILD_TESTING)
   )
 
   find_package(test_plugins REQUIRED)
+  find_package(backend_gtsam REQUIRED)
+  find_package(detector_scancontext REQUIRED)
+  find_package(registration_open3d REQUIRED)
+  find_package(map_voxel REQUIRED)
+  find_package(projection_occupancy REQUIRED)
   ament_add_gtest(test_typed_loaders
     ${CMAKE_CURRENT_SOURCE_DIR}/../../system_tests/plugin_loader/test_typed_loaders.cpp
   )
@@ -54,6 +59,19 @@ if(BUILD_TESTING)
     slam_ros_api::slam_ros_api
   )
   ament_target_dependencies(test_typed_loaders pluginlib)
+
+  ament_add_gtest(test_real_plugins
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../system_tests/plugin_loader/test_real_plugins.cpp
+  )
+  target_compile_features(test_real_plugins PRIVATE cxx_std_17)
+  target_compile_definitions(test_real_plugins PRIVATE
+    ZKYD_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../.."
+  )
+  target_link_libraries(test_real_plugins
+    slam_plugin_loader
+    zkyd_mola::slam_core_api
+  )
+  ament_target_dependencies(test_real_plugins pluginlib)
 endif()
 
 install(TARGETS slam_plugin_loader

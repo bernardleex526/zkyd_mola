@@ -1,0 +1,31 @@
+class_id: zkyd_mola/ScanContextDetector
+base_class: zkyd::LoopDetectorPlugin
+api_version: 1
+capabilities: [loop_candidates, yaw_invariant_descriptor]
+parameters:
+  rings:
+    type: int64
+    required: false
+    default: 20
+    minimum: 1
+  sectors:
+    type: int64
+    required: false
+    default: 60
+    minimum: 1
+  min_keyframe_gap:
+    type: int64
+    required: false
+    default: 20
+    minimum: 0
+  max_radius_m:
+    type: double
+    required: false
+    default: 80.0
+    minimum: 0.001
+  score_threshold:
+    type: double
+    required: false
+    default: 0.6
+    minimum: 0.0
+    maximum: 1.0

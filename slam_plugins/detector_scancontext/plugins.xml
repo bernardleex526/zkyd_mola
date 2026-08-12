@@ -1,0 +1,7 @@
+<library path="detector_scancontext">
+  <class name="zkyd_mola/ScanContextDetector"
+         type="zkyd::ScanContextDetector"
+         base_class_type="zkyd::LoopDetectorPlugin">
+    <description>Scan Context loop candidate detector.</description>
+  </class>
+</library>

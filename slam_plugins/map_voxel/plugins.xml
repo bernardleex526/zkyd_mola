@@ -1,0 +1,7 @@
+<library path="map_voxel">
+  <class name="zkyd_mola/VoxelGlobalMap"
+         type="zkyd::VoxelGlobalMap"
+         base_class_type="zkyd::GlobalMapPlugin">
+    <description>Trajectory-revision-aware voxel global map.</description>
+  </class>
+</library>
