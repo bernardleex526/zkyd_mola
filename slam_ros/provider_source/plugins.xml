@@ -1,0 +1,7 @@
+<library path="provider_source">
+  <class name="zkyd_mola/RemoteProviderSource"
+         type="zkyd::provider_source::RemoteProviderSource"
+         base_class_type="zkyd::LmrSourcePlugin">
+    <description>Consumes a remote provider's V1 frame/status stream and feeds LocalMapFrame with strict session/revision/sequence gating.</description>
+  </class>
+</library>

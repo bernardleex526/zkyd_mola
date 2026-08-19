@@ -25,8 +25,10 @@ find_package(slam_ros_api REQUIRED)
 
 add_library(slam_node_lib SHARED
   src/diagnostics_publisher.cpp
+  src/health_snapshot.cpp
   src/map_io.cpp
   src/output_publishers.cpp
+  src/provider_contract.cpp
   src/ros_conversions.cpp
   src/slam_lifecycle_node.cpp
   src/tf_publisher.cpp
@@ -88,6 +90,22 @@ if(BUILD_TESTING)
     rclcpp_lifecycle
   )
 
+  ament_add_gtest(test_provider_contract test/test_provider_contract.cpp)
+  target_compile_features(test_provider_contract PRIVATE cxx_std_17)
+  target_compile_definitions(test_provider_contract PRIVATE
+    ZKYD_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../.."
+  )
+  target_link_libraries(test_provider_contract
+    slam_node_lib
+    test_plugins::test_plugins
+  )
+  ament_target_dependencies(test_provider_contract
+    lifecycle_msgs
+    rclcpp
+    rclcpp_lifecycle
+    slam_interfaces
+  )
+
   ament_add_gtest(test_ros_conversions test/test_ros_conversions.cpp)
   target_compile_features(test_ros_conversions PRIVATE cxx_std_17)
   target_link_libraries(test_ros_conversions slam_node_lib)
@@ -112,6 +130,13 @@ if(BUILD_TESTING)
     tf2_msgs
   )
 
+  ament_add_gtest(test_health_snapshot test/test_health_snapshot.cpp)
+  target_compile_features(test_health_snapshot PRIVATE cxx_std_17)
+  target_link_libraries(test_health_snapshot slam_node_lib)
+  ament_target_dependencies(test_health_snapshot
+    lifecycle_msgs
+  )
+
   ament_add_gtest(test_map_io test/test_map_io.cpp)
   target_compile_features(test_map_io PRIVATE cxx_std_17)
   target_link_libraries(test_map_io slam_node_lib)
@@ -119,6 +144,17 @@ if(BUILD_TESTING)
   ament_add_pytest_test(test_tf_authority
     ${CMAKE_CURRENT_SOURCE_DIR}/../../system_tests/ros/test_tf_authority.py
     TIMEOUT 60
+  )
+
+  add_launch_test(
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../system_tests/ros/test_tf_authority_launch.py
+    TARGET test_tf_authority_launch
+    TIMEOUT 150
+    ENV
+      "ROS_DOMAIN_ID=93"
+      "ZKYD_MOLA_SOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/../.."
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/../../system_tests/ros"
   )
 
   add_launch_test(test/test_lifecycle_launch.py
@@ -152,6 +188,17 @@ if(BUILD_TESTING)
     ENV
       "ROS_DOMAIN_ID=95"
       "ZKYD_MOLA_SOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/../.."
+  )
+
+  add_launch_test(
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../system_tests/ros/test_map_authority_launch.py
+    TARGET test_map_authority_launch
+    TIMEOUT 120
+    ENV
+      "ROS_DOMAIN_ID=96"
+      "ZKYD_MOLA_SOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/../.."
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/../../system_tests/ros"
   )
 endif()
 

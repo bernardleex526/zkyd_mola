@@ -8,6 +8,11 @@ Status stateError(const char* operation, const char* message) {
                        message);
 }
 
+Status dataError(const char* operation, const char* message) {
+  return Status::error(ErrorCode::InvalidData, "tf_publisher", operation,
+                       message);
+}
+
 }  // namespace
 
 TfPublisher::TfPublisher(rclcpp_lifecycle::LifecycleNode& node)
@@ -17,7 +22,9 @@ Status TfPublisher::activate() {
   if (active_) return stateError("activate", "TF publisher is already active");
   active_ = true;
   has_published_ = false;
+  has_published_odom_to_base_ = false;
   last_publish_time_ = rclcpp::Time(0, 0, RCL_ROS_TIME);
+  last_odom_to_base_time_ = rclcpp::Time(0, 0, RCL_ROS_TIME);
   return Status::okStatus();
 }
 
@@ -40,6 +47,40 @@ Status TfPublisher::publish(
   broadcaster_->sendTransform(transform);
   last_publish_time_ = stamp;
   has_published_ = true;
+  return Status::okStatus();
+}
+
+Status TfPublisher::publishOdomToBase(
+    const nav_msgs::msg::Odometry& odometry) {
+  if (!active_) {
+    return stateError("publishOdomToBase", "TF publisher is not active");
+  }
+  if (odometry.header.frame_id.empty() || odometry.child_frame_id.empty() ||
+      odometry.header.frame_id == odometry.child_frame_id) {
+    return dataError("publishOdomToBase", "odometry frame ids are invalid");
+  }
+  const rclcpp::Time stamp(odometry.header.stamp, RCL_ROS_TIME);
+  if (stamp.nanoseconds() <= 0) {
+    return dataError("publishOdomToBase", "odometry timestamp is invalid");
+  }
+  // Out-of-order canonical odometry is dropped: a TF graph must never move
+  // backwards in time on the odom -> base_link edge.
+  if (last_odom_to_base_time_.nanoseconds() != 0 &&
+      stamp.nanoseconds() <= last_odom_to_base_time_.nanoseconds()) {
+    return dataError("publishOdomToBase",
+                     "odometry timestamp is not strictly increasing");
+  }
+  geometry_msgs::msg::TransformStamped transform;
+  transform.header = odometry.header;
+  transform.child_frame_id = odometry.child_frame_id;
+  const geometry_msgs::msg::Pose& pose = odometry.pose.pose;
+  transform.transform.translation.x = pose.position.x;
+  transform.transform.translation.y = pose.position.y;
+  transform.transform.translation.z = pose.position.z;
+  transform.transform.rotation = pose.orientation;
+  broadcaster_->sendTransform(transform);
+  last_odom_to_base_time_ = stamp;
+  has_published_odom_to_base_ = true;
   return Status::okStatus();
 }
 

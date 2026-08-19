@@ -2,6 +2,7 @@
 #include <rmw/types.h>
 
 #include <limits>
+#include <string>
 
 #include "test_support.hpp"
 #include "zkyd_mola/fastlio2_adapter/fastlio2_adapter.hpp"
@@ -59,6 +60,19 @@ TEST(FastLio2Qos, MatchesReliableOdometryAndBestEffortSensorCloud) {
   EXPECT_EQ(odometry_profile.depth, 20U);
   EXPECT_EQ(cloud_profile.reliability, RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT);
   EXPECT_EQ(cloud_profile.depth, 20U);
+}
+
+// The legacy in-process adapter does not implement the localization pose
+// channel, so calling setLocalizationCallback on it must fall through to the
+// LmrSourcePlugin default and report the channel as unsupported (non-ok).
+TEST(FastLio2Defaults, LocalizationCallbackIsUnsupportedUntilOverridden) {
+  FastLio2Adapter adapter;
+  const Status status =
+      adapter.setLocalizationCallback([](const auto&) { (void)0; });
+  EXPECT_FALSE(status.isOk());
+  EXPECT_EQ(status.code, ErrorCode::InvalidState);
+  EXPECT_EQ(status.operation, "setLocalizationCallback");
+  EXPECT_NE(status.message.find("not supported"), std::string::npos);
 }
 
 }  // namespace

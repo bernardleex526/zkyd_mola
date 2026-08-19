@@ -1,0 +1,25 @@
+# Provider localization pose contract V2 with robot/sensor/calibration/clock identity.
+uint8 CLOCK_UNKNOWN=0
+uint8 CLOCK_SYNCED=1
+uint8 CLOCK_DEGRADED=2
+uint8 CLOCK_ERROR=3
+uint32 contract_minor
+string provider_id
+string provider_instance
+string session_id
+uint64 stream_revision
+uint64 localization_sequence
+builtin_interfaces/Time measurement_stamp
+string robot_namespace
+string sensor_id
+string sensor_type
+uint64 calibration_revision
+uint8 clock_health
+int64 estimated_clock_offset_ns
+string map_frame
+string odom_frame
+string base_frame
+geometry_msgs/PoseWithCovariance map_pose
+geometry_msgs/PoseWithCovariance odom_pose
+bool converged
+float32 quality

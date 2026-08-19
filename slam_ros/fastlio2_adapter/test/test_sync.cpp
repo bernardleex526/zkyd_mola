@@ -54,7 +54,7 @@ TEST(FastLio2Sync, RejectsDuplicateStampsAndExpiresUnmatchedData) {
   EXPECT_GE(metrics.unmatched_odometry_dropped, 1U);
 }
 
-TEST(FastLio2Sync, EmitsCanonicalTfOnlyForMonotonicValidOdometry) {
+TEST(FastLio2Sync, EmitsCanonicalOdometryOnlyForMonotonicValidInput) {
   AdapterConfig config;
   config.odom_frame = "odom";
   config.base_frame = "base_link";
@@ -66,12 +66,12 @@ TEST(FastLio2Sync, EmitsCanonicalTfOnlyForMonotonicValidOdometry) {
   const auto older = pipeline.addOdometry(odometry(1'000'000'000, 1.0));
 
   ASSERT_TRUE(newest.ok());
-  ASSERT_TRUE(newest.value->odom_to_base.has_value());
-  EXPECT_EQ(newest.value->odom_to_base->header.frame_id, "odom");
-  EXPECT_EQ(newest.value->odom_to_base->child_frame_id, "base_link");
-  EXPECT_DOUBLE_EQ(newest.value->odom_to_base->transform.translation.x, 3.0);
+  ASSERT_TRUE(newest.value->canonical_odometry.has_value());
+  EXPECT_EQ(newest.value->canonical_odometry->header.frame_id, "odom");
+  EXPECT_EQ(newest.value->canonical_odometry->child_frame_id, "base_link");
+  EXPECT_DOUBLE_EQ(newest.value->canonical_odometry->pose.pose.position.x, 3.0);
   ASSERT_TRUE(older.ok());
-  EXPECT_FALSE(older.value->odom_to_base.has_value());
+  EXPECT_FALSE(older.value->canonical_odometry.has_value());
   EXPECT_EQ(pipeline.metrics().late_tf_suppressed, 1U);
 }
 

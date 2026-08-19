@@ -1,0 +1,9 @@
+# Asks the provider to start a fresh session. V1 contract: this shape is
+# frozen; any field shape change requires a V2 service. The endpoint is
+# implemented in phase 2B.
+string requested_session_id
+---
+bool success
+string session_id
+uint64 stream_revision
+string error_message

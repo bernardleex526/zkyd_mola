@@ -7,6 +7,7 @@ if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   get_filename_component(ZKYD_MOLA_TEST_WORKSPACE
     "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
+  ament_add_pytest_test(test_four_layer_launch test/test_four_layer_launch.py TIMEOUT 30)
   ament_add_pytest_test(test_mapping_launch test/test_mapping_launch.py
     TIMEOUT 60
     ENV

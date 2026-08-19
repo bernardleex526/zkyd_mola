@@ -1,0 +1,6 @@
+{
+  "name": "zkyd_mola ROS 2 Humble",
+  "build": {"dockerfile": "../Dockerfile", "context": ".."},
+  "workspaceFolder": "/workspace/src/zkyd_mola",
+  "remoteUser": "root"
+}

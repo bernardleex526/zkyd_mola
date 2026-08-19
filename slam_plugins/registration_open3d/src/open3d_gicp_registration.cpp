@@ -69,6 +69,7 @@ struct Open3dGicpRegistration::Impl {
   std::int64_t max_iterations = 64;
   double relative_fitness = 1e-6;
   double relative_rmse = 1e-6;
+  double voxel_downsample_m = 0.0;
   ModuleHealth module_health;
 };
 
@@ -89,6 +90,7 @@ Status Open3dGicpRegistration::configure(const ParameterMap& parameters) {
   std::int64_t max_iterations = 64;
   double relative_fitness = 1e-6;
   double relative_rmse = 1e-6;
+  double voxel_downsample_m = 0.0;
   const auto read_double = [&](const char* name, double& destination) {
     const auto iterator = parameters.find(name);
     if (iterator == parameters.end()) return true;
@@ -111,11 +113,13 @@ Status Open3dGicpRegistration::configure(const ParameterMap& parameters) {
       !read_integer("max_iterations", max_iterations) ||
       !read_double("relative_fitness", relative_fitness) ||
       !read_double("relative_rmse", relative_rmse) ||
+      !read_double("voxel_downsample_m", voxel_downsample_m) ||
       !std::isfinite(max_distance) || max_distance <= 0.0 ||
       !std::isfinite(min_overlap) || min_overlap < 0.0 || min_overlap > 1.0 ||
       !std::isfinite(max_fitness) || max_fitness < 0.0 || max_iterations <= 0 ||
       !std::isfinite(relative_fitness) || relative_fitness < 0.0 ||
-      !std::isfinite(relative_rmse) || relative_rmse < 0.0) {
+      !std::isfinite(relative_rmse) || relative_rmse < 0.0 ||
+      !std::isfinite(voxel_downsample_m) || voxel_downsample_m < 0.0) {
     return error(ErrorCode::InvalidConfig, "configure",
                  "invalid generalized ICP parameters");
   }
@@ -125,6 +129,7 @@ Status Open3dGicpRegistration::configure(const ParameterMap& parameters) {
   impl_->max_iterations = max_iterations;
   impl_->relative_fitness = relative_fitness;
   impl_->relative_rmse = relative_rmse;
+  impl_->voxel_downsample_m = voxel_downsample_m;
   impl_->configured = true;
   return Status::okStatus();
 }
@@ -193,8 +198,12 @@ Result<RegistrationResult> Open3dGicpRegistration::align(
   }
 
   try {
-    const auto source = toOpen3d(current.local_cloud);
-    const auto target = toOpen3d(candidate.points_in_anchor_frame);
+    auto source = toOpen3d(current.local_cloud);
+    auto target = toOpen3d(candidate.points_in_anchor_frame);
+    if (impl_->voxel_downsample_m > 0.0) {
+      source = *source.VoxelDownSample(impl_->voxel_downsample_m);
+      target = *target.VoxelDownSample(impl_->voxel_downsample_m);
+    }
     const open3d::pipelines::registration::ICPConvergenceCriteria criteria(
         impl_->relative_fitness, impl_->relative_rmse,
         static_cast<int>(impl_->max_iterations));

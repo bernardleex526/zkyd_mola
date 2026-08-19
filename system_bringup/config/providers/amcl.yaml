@@ -1,0 +1,35 @@
+provider:
+  id: nav2_amcl
+  mode: localization
+  namespace: /slam/providers/amcl
+  algorithm:
+    package: nav2_amcl
+    executable: amcl
+    name: amcl
+    namespace: ""
+    lifecycle: true
+    parameter_files: [nav2_navfn_dwb.yaml]
+    parameters:
+      tf_broadcast: false
+    frame_bindings:
+      global_frame_id: map
+      odom_frame_id: odom
+      base_frame_id: base
+  adapter:
+    enabled: true
+    package: localization_provider
+    executable: amcl_provider
+    name: amcl_provider
+    namespace: ""
+    lifecycle: true
+    parameters:
+      provider_id: nav2_amcl
+      provider_namespace: slam/providers/amcl
+      amcl_pose_topic: /amcl_pose
+      odometry_topic: /odom
+    frame_bindings:
+      map_frame: map
+      odom_frame: odom
+      base_frame: base
+  capabilities: [pose, odometry, localization_pose, session_reset, health]
+  required_robot_capabilities: [sensor:lidar, compute:cpu]

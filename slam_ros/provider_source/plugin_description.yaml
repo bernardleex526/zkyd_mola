@@ -1,0 +1,26 @@
+class_id: zkyd_mola/RemoteProviderSource
+base_class: zkyd::LmrSourcePlugin
+api_version: 1
+capabilities: [local_map_frames, odometry, localization_pose, provider_frame_v1, provider_status_v1]
+parameters:
+  provider_namespace:
+    type: string
+    required: false
+    default: slam_provider
+  provider_id:
+    type: string
+    required: false
+    default: ""
+  provider_instance:
+    type: string
+    required: false
+    default: ""
+  session_id:
+    type: string
+    required: false
+    default: ""
+  heartbeat_timeout_ms:
+    type: int64
+    required: false
+    default: 2000
+    minimum: 1

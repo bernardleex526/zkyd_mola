@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <geometry_msgs/msg/transform_stamped.hpp>
 #include <limits>
 #include <map>
 #include <mutex>
@@ -389,18 +390,12 @@ Result<PipelineUpdate> FastLio2Pipeline::addOdometry(
 
   PipelineUpdate update;
   if (!impl_->latest_tf || estimate.timestamp_ns > *impl_->latest_tf) {
-    geometry_msgs::msg::TransformStamped transform;
-    transform.header.stamp = message.header.stamp;
-    transform.header.frame_id = impl_->config.odom_frame;
-    transform.child_frame_id = impl_->config.base_frame;
-    transform.transform.translation.x = estimate.T_odom_base.t.x();
-    transform.transform.translation.y = estimate.T_odom_base.t.y();
-    transform.transform.translation.z = estimate.T_odom_base.t.z();
-    transform.transform.rotation.w = estimate.T_odom_base.q.w();
-    transform.transform.rotation.x = estimate.T_odom_base.q.x();
-    transform.transform.rotation.y = estimate.T_odom_base.q.y();
-    transform.transform.rotation.z = estimate.T_odom_base.q.z();
-    update.odom_to_base = std::move(transform);
+    nav_msgs::msg::Odometry odometry;
+    odometry.header.stamp = message.header.stamp;
+    odometry.header.frame_id = impl_->config.odom_frame;
+    odometry.child_frame_id = impl_->config.base_frame;
+    odometry.pose = message.pose;
+    update.canonical_odometry = std::move(odometry);
     impl_->latest_tf = estimate.timestamp_ns;
   } else {
     ++impl_->metrics.late_tf_suppressed;
@@ -496,8 +491,19 @@ struct FastLio2Adapter::Impl {
   }
 
   void dispatch(PipelineUpdate update) {
-    if (update.odom_to_base && tf_broadcaster) {
-      tf_broadcaster->sendTransform(*update.odom_to_base);
+    // The legacy adapter derives its odom TF from the canonical odometry
+    // message so there is exactly one conversion source.
+    if (update.canonical_odometry && tf_broadcaster) {
+      const nav_msgs::msg::Odometry& odometry = *update.canonical_odometry;
+      geometry_msgs::msg::TransformStamped transform;
+      transform.header.stamp = odometry.header.stamp;
+      transform.header.frame_id = odometry.header.frame_id;
+      transform.child_frame_id = odometry.child_frame_id;
+      transform.transform.translation.x = odometry.pose.pose.position.x;
+      transform.transform.translation.y = odometry.pose.pose.position.y;
+      transform.transform.translation.z = odometry.pose.pose.position.z;
+      transform.transform.rotation = odometry.pose.pose.orientation;
+      tf_broadcaster->sendTransform(transform);
     }
     if (!callback) return;
     for (auto& frame : update.keyframes) callback(std::move(frame));

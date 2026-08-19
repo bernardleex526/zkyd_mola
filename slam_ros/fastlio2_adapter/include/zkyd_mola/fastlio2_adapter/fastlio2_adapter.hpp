@@ -3,7 +3,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <geometry_msgs/msg/transform_stamped.hpp>
 #include <memory>
 #include <nav_msgs/msg/odometry.hpp>
 #include <optional>
@@ -49,7 +48,12 @@ struct AdapterMetrics {
 
 struct PipelineUpdate {
   std::vector<LocalMapFrame> keyframes;
-  std::optional<geometry_msgs::msg::TransformStamped> odom_to_base;
+  // Canonical odometry (canonical odom/base frames) for the newest valid,
+  // strictly time-increasing odometry message. This is the single
+  // conversion source: the legacy adapter derives its TF broadcast from
+  // it and the provider node publishes it directly; the provider node
+  // itself never creates a TF broadcaster.
+  std::optional<nav_msgs::msg::Odometry> canonical_odometry;
 };
 
 Result<Matrix6d> convertRosCovariance(const std::array<double, 36>& covariance);

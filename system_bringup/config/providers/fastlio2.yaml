@@ -1,0 +1,46 @@
+provider:
+  id: fastlio2
+  mode: mapping
+  namespace: /slam/providers/fastlio2
+  algorithm:
+    package: fast_lio
+    executable: fastlio_mapping
+    name: fastlio2
+    parameter_files: [fastlio2_mid360.yaml]
+    parameter_bindings:
+      common.lid_topic: {launch_argument: ordered_lidar_topic, type: string}
+      common.imu_topic: {launch_argument: imu_topic, type: string}
+      preprocess.lidar_type: {launch_argument: lidar_type, type: int}
+    remappings:
+      /Odometry: Odometry
+      /cloud_registered_body: cloud_registered_body
+      /tf: tf
+      /tf_static: tf_static
+  auxiliary_nodes:
+    - package: fastlio2_adapter
+      executable: lidar_ordering_node
+      name: lidar_ordering
+      parameters: {}
+      parameter_bindings:
+        input_topic: {launch_argument: lidar_topic, type: string}
+        output_topic: {launch_argument: ordered_lidar_topic, type: string}
+        reorder_window_ms: {launch_argument: lidar_reorder_window_ms, type: float}
+        queue_depth: {launch_argument: lidar_ordering_queue_depth, type: int}
+  adapter:
+    package: fastlio2_adapter
+    executable: fastlio2_provider
+    name: fastlio2_provider
+    lifecycle: true
+    parameters:
+      input.odometry_topic: Odometry
+      input.local_cloud_topic: cloud_registered_body
+      input.odom_frame: camera_init
+      input.base_frame: body
+      input.cloud_frame: body
+    frame_bindings:
+      output.odom_frame: odom
+      output.base_frame: base
+      output.cloud_frame: lidar
+  capabilities: [pose, odometry, map_output, save_map, session_reset, health]
+  required_robot_capabilities: [sensor:lidar, sensor:imu, compute:cpu]
+

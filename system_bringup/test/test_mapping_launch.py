@@ -46,6 +46,8 @@ def load_mapping_launch():
 
 def test_livox_driver_is_discovered_as_a_ros_ament_package() -> None:
     vendor = workspace_root() / "src" / "vendor" / "livox_ros_driver2"
+    if not vendor.is_dir():
+        pytest.skip(f"Livox vendor workspace is not available: {vendor}")
     result = subprocess.run(
         ["colcon", "list", "--base-paths", str(vendor)],
         check=True,
@@ -64,13 +66,29 @@ def test_mapping_launch_exposes_operator_contract_and_process_graph() -> None:
     arguments = {
         entity.name for entity in entities if isinstance(entity, DeclareLaunchArgument)
     }
-    assert {"use_sim_time", "bag_path", "output_dir", "autostart", "rviz"} <= (
-        arguments
-    )
+    assert {
+        "use_sim_time",
+        "bag_path",
+        "output_dir",
+        "autostart",
+        "rviz",
+        "mode",
+        "lidar_topic",
+        "imu_topic",
+        "lidar_type",
+        "ordered_lidar_topic",
+        "lidar_reorder_window_ms",
+        "lidar_ordering_queue_depth",
+        "lidar_ordering_enabled",
+        "loop_max_fitness",
+        "loop_min_overlap",
+        "shutdown_on_cleanup",
+    } <= arguments
 
     nodes = [entity for entity in entities if isinstance(entity, Node)]
     node_kinds = [(node.node_package, node.node_executable) for node in nodes]
     assert node_kinds.count(("fast_lio", "fastlio_mapping")) == 1
+    assert node_kinds.count(("fastlio2_adapter", "lidar_ordering_node")) == 1
     assert node_kinds.count(("slam_node", "slam_node")) == 1
     assert (
         sum(kind == ("tf2_ros", "static_transform_publisher") for kind in node_kinds)
@@ -235,7 +253,7 @@ def test_mapping_launch_starts_real_stack_and_shuts_down_cleanly() -> None:
 
         parameter_request = GetParameters.Request()
         parameter_request.names = [
-            "common.lid_topic",
+        "common.lid_topic",
             "common.imu_topic",
             "publish.scan_bodyframe_pub_en",
             "pcd_save.pcd_save_en",

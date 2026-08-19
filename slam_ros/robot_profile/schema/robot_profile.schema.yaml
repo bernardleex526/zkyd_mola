@@ -1,0 +1,7 @@
+schema_version: 1
+required:
+  robot: [id, frames, kinematics, footprint, limits, sensors, compute]
+kinematics: [differential, omnidirectional, ackermann, legged, tracked]
+capabilities:
+  sensor: [lidar, imu, wheel_odometry, gnss, camera, depth_camera, contacts]
+  compute: [cpu, gpu]

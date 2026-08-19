@@ -72,22 +72,36 @@ vcs import --recursive "$src_root" <"$repos_file"
 verify_checkout() {
   local path=$1
   local expected=$2
+  local compatibility_patch=${3-}
   [[ -d "$path/.git" ]] || fail "dependency checkout missing: $path"
   local actual
   actual=$(git -C "$path" rev-parse HEAD)
   [[ "$actual" == "$expected" ]] ||
     fail "revision mismatch for $path: expected $expected, got $actual"
   if [[ -n "$(git -C "$path" status --porcelain --untracked-files=no)" ]]; then
-    fail "tracked changes found in dependency checkout: $path"
+    [[ -n "$compatibility_patch" ]] ||
+      fail "tracked changes found in dependency checkout: $path"
+    git -C "$path" apply --reverse --check "$compatibility_patch" >/dev/null 2>&1 ||
+      fail "unexpected tracked changes found in dependency checkout: $path"
   fi
 }
 
+fastlio_patch="$repo_root/third_party/patches/FAST_LIO_ROS2-lidar-timestamp-jitter.patch"
+[[ -f "$fastlio_patch" ]] || fail "missing FAST-LIO2 compatibility patch: $fastlio_patch"
+
 verify_checkout "$src_root/vendor/FAST_LIO_ROS2" \
-  2fffc570a25d0df172720bac034fbdb6a13d2162
+  2fffc570a25d0df172720bac034fbdb6a13d2162 "$fastlio_patch"
 verify_checkout "$sdk_source" \
   f5d9375f84efe2b15bc0a052d3e18482ed13adf4
 verify_checkout "$src_root/vendor/livox_ros_driver2" \
   4f40ab789d7305207a3b371f635b114068b68601
+
+if ! git -C "$src_root/vendor/FAST_LIO_ROS2" apply --reverse --check \
+    "$fastlio_patch" >/dev/null 2>&1; then
+  git -C "$src_root/vendor/FAST_LIO_ROS2" apply --check "$fastlio_patch" ||
+    fail "FAST-LIO2 compatibility patch no longer applies"
+  git -C "$src_root/vendor/FAST_LIO_ROS2" apply "$fastlio_patch"
+fi
 
 # Upstream intentionally ships separate ROS 1/ROS 2 manifests and its helper
 # script copies one into place before invoking colcon. Select the ROS 2

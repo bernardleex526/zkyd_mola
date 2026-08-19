@@ -1,6 +1,4 @@
-import json
 import os
-import shutil
 import tempfile
 import time
 import unittest
@@ -49,7 +47,7 @@ def _parameters(source_root: Path) -> dict:
         ),
     }
     result = {
-        "mode": "localization",
+        "mode": "mapping",
         "max_lateness_ms": 0,
         "optimization_period_ms": 100,
         "plugins.source.params.emit_test_frames": True,
@@ -193,30 +191,13 @@ class TestMapServices(unittest.TestCase):
                 transition.TRANSITION_DEACTIVATE, State.PRIMARY_STATE_INACTIVE
             )
 
-            original_pcd = (archive / "map.pcd").read_bytes()
-            (archive / "map.pcd").write_bytes(original_pcd + b"corrupt\n")
-            corrupt = self._call(self.load_map, load_request)
-            self.assertFalse(corrupt.success)
-            self.assertIn("sha256", corrupt.message.lower())
-
-            restore_request = SaveMap.Request()
-            restore_request.absolute_path = str(archive)
-            restored = self._call(self.save_map, restore_request)
-            self.assertTrue(restored.success, restored.message)
-            good_archive = Path(temporary) / "good-archive"
-            shutil.copytree(archive, good_archive)
-
-            session_path = archive / "session.json"
-            session = json.loads(session_path.read_text(encoding="utf-8"))
-            session["format_version"] = 99
-            session_path.write_text(json.dumps(session), encoding="utf-8")
-            bad_version = self._call(self.load_map, load_request)
-            self.assertFalse(bad_version.success)
-            self.assertIn("format_version", bad_version.message)
-
-            load_request.absolute_path = str(good_archive)
-            loaded = self._call(self.load_map, load_request)
-            self.assertTrue(loaded.success, loaded.message)
+            # Localization is fail-closed: the runtime derives no
+            # localization_pose capability, so map loading is rejected in
+            # every mode with a clear error instead of pretending to
+            # localize against the archive.
+            rejected_load = self._call(self.load_map, load_request)
+            self.assertFalse(rejected_load.success)
+            self.assertIn("localization", rejected_load.message.lower())
 
             preserve = ResetSession.Request()
             preserve.preserve_loaded_map = True
@@ -275,7 +256,9 @@ class TestMapServices(unittest.TestCase):
             clear.preserve_loaded_map = False
             cleared = self._call(self.reset_session, clear)
             self.assertTrue(cleared.success, cleared.message)
-            empty_save = self._call(self.save_map, restore_request)
+            empty_save_request = SaveMap.Request()
+            empty_save_request.absolute_path = str(archive)
+            empty_save = self._call(self.save_map, empty_save_request)
             self.assertFalse(empty_save.success)
             self.assertIn("map", empty_save.message.lower())
             self.assertTrue(subscriptions)

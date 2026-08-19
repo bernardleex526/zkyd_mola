@@ -34,3 +34,8 @@ parameters:
     required: false
     default: 0.000001
     minimum: 0.0
+  voxel_downsample_m:
+    type: double
+    required: false
+    default: 0.0
+    minimum: 0.0

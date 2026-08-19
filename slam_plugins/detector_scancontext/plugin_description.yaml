@@ -29,3 +29,8 @@ parameters:
     default: 0.6
     minimum: 0.0
     maximum: 1.0
+  max_candidates:
+    type: int64
+    required: false
+    default: 1
+    minimum: 1

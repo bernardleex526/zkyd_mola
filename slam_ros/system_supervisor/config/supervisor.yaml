@@ -1,0 +1,11 @@
+/**:
+  ros__parameters:
+    status_timeout_ms: 750
+    localization_timeout_ms: 500
+    tf_timeout_ms: 500
+    map_timeout_ms: 5000
+    stop_republish_ms: 100
+    map_frame: map
+    base_frame: base_link
+    input_cmd_topic: /cmd_vel_nav
+    output_cmd_topic: /cmd_vel

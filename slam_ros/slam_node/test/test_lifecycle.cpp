@@ -108,7 +108,7 @@ TEST_F(SlamLifecycleNodeTest,
   const auto rejected = node->set_parameter(
       rclcpp::Parameter("plugins.backend.type", "zkyd_mola_test/DoesNotExist"));
   EXPECT_FALSE(rejected.successful);
-  EXPECT_NE(rejected.reason.find("deactivate"), std::string::npos);
+  EXPECT_NE(rejected.reason.find("cleanup"), std::string::npos);
 
   zkyd::test_plugins::resetLifecycleEvents();
   const auto& stopped = node->deactivate(callback_return);

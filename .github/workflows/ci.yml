@@ -1,0 +1,60 @@
+name: zkyd-mola-ci
+on:
+  push:
+  pull_request:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build-and-test:
+    runs-on: ubuntu-22.04
+    container: ros:humble-ros-base-jammy
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        shell: bash
+        run: |
+          apt-get update
+          apt-get install -y python3-colcon-common-extensions python3-pip python3-rosdep python3-pytest python3-yaml
+          rosdep init 2>/dev/null || true
+          rosdep update
+          rosdep install --from-paths . --ignore-src -r -y --rosdistro humble
+      - name: Static contract checks
+        shell: bash
+        run: |
+          source /opt/ros/humble/setup.bash
+          python3 -m py_compile \
+            slam_ros/robot_profile/robot_profile/*.py \
+            slam_ros/localization_provider/localization_provider/*.py \
+            slam_ros/system_supervisor/system_supervisor/*.py \
+            slam_ros/provider_compat/provider_compat/*.py \
+            system_bringup/launch/*.py
+          python3 -m pytest -q slam_ros/robot_profile/test
+          python3 -m pytest -q slam_ros/localization_provider/test
+          python3 -m pytest -q slam_ros/system_supervisor/test
+          python3 -m pytest -q slam_ros/provider_compat/test
+          python3 -m pytest -q system_bringup/test/test_four_layer_launch.py system_tests/gates
+          bash -n \
+            scripts/run_contract_tests.sh \
+            scripts/run_performance_gate.sh \
+            scripts/run_recovery_gate.sh
+      - name: Build
+        shell: bash
+        run: |
+          source /opt/ros/humble/setup.bash
+          colcon build --base-paths slam_core_api slam_engine slam_plugin_loader slam_plugins slam_ros system_bringup --cmake-args -DCMAKE_BUILD_TYPE=Release
+      - name: Test
+        shell: bash
+        run: |
+          source /opt/ros/humble/setup.bash
+          source install/setup.bash
+          colcon test --event-handlers console_direct+
+          colcon test-result --verbose
+      - name: Contract gate
+        shell: bash
+        run: |
+          source /opt/ros/humble/setup.bash
+          source install/setup.bash
+          scripts/run_contract_tests.sh
+
+

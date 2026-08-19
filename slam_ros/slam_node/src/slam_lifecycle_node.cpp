@@ -3,6 +3,7 @@
 #include <ament_index_cpp/get_package_share_directory.hpp>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <exception>
 #include <filesystem>
@@ -33,6 +34,11 @@ Status configurationError(std::string module, std::string operation,
                        std::move(operation), std::move(message));
 }
 
+// Provider version components are reported as uint32 in the contract, so
+// parameter values must be representable without overflow.
+constexpr std::int64_t kMaxProviderVersionComponent =
+    static_cast<std::int64_t>(std::numeric_limits<std::uint32_t>::max());
+
 template <typename T>
 void declareUnlessPresent(rclcpp_lifecycle::LifecycleNode& node,
                           const std::string& name, const T& value) {
@@ -59,7 +65,7 @@ Status invokeSource(const SourceInstance& source, const char* operation_name,
 
 bool isProtectedParameter(const std::string& name) {
   if (name == "mode" || name.rfind("frames.", 0) == 0 ||
-      name.rfind("plugins.", 0) == 0) {
+      name.rfind("plugins.", 0) == 0 || name.rfind("provider.", 0) == 0) {
     return true;
   }
   static const std::array<const char*, 10> engine_parameters{
@@ -81,6 +87,46 @@ bool isProtectedParameter(const std::string& name) {
 
 void preserveFirstError(Status& first_error, const Status& candidate) {
   if (first_error.isOk() && !candidate.isOk()) first_error = candidate;
+}
+
+bool finitePoseWithCovariance(
+    const geometry_msgs::msg::PoseWithCovariance& value) {
+  const auto& p = value.pose.position;
+  const auto& q = value.pose.orientation;
+  if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) ||
+      !std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z) ||
+      !std::isfinite(q.w)) {
+    return false;
+  }
+  const double norm =
+      std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+  if (!std::isfinite(norm) || std::abs(norm - 1.0) > 1e-3) return false;
+  for (double covariance : value.covariance) {
+    if (!std::isfinite(covariance)) return false;
+  }
+  return true;
+}
+
+Pose3D poseFromRos(const geometry_msgs::msg::Pose& value) {
+  Pose3D result;
+  result.t = Eigen::Vector3d(value.position.x, value.position.y,
+                             value.position.z);
+  result.q = Eigen::Quaterniond(value.orientation.w, value.orientation.x,
+                                value.orientation.y, value.orientation.z);
+  result.q.normalize();
+  return result;
+}
+
+geometry_msgs::msg::Transform transformFromPose(const Pose3D& value) {
+  geometry_msgs::msg::Transform result;
+  result.translation.x = value.t.x();
+  result.translation.y = value.t.y();
+  result.translation.z = value.t.z();
+  result.rotation.w = value.q.w();
+  result.rotation.x = value.q.x();
+  result.rotation.y = value.q.y();
+  result.rotation.z = value.q.z();
+  return result;
 }
 
 template <typename Response>
@@ -111,6 +157,11 @@ SlamLifecycleNode::SlamLifecycleNode(const rclcpp::NodeOptions& options)
   declareUnlessPresent(*this, "loop_max_translation_deviation_m", 3.0);
   declareUnlessPresent(*this, "loop_max_rotation_deviation_rad", 0.75);
 
+  declareUnlessPresent(*this, "provider.id",
+                       std::string{"zkyd_mola_slam_node"});
+  declareUnlessPresent(*this, "provider.version.major", std::int64_t{1});
+  declareUnlessPresent(*this, "provider.version.minor", std::int64_t{0});
+
   for (const char* role : {"source", "detector", "registration", "backend",
                            "global_map", "projection"}) {
     const std::string prefix = std::string{"plugins."} + role;
@@ -128,6 +179,13 @@ SlamLifecycleNode::SlamLifecycleNode(const rclcpp::NodeOptions& options)
   output_publishers_ = std::make_unique<OutputPublishers>(*this);
   tf_publisher_ = std::make_unique<TfPublisher>(*this);
   diagnostics_publisher_ = std::make_unique<DiagnosticsPublisher>(*this);
+  provider_info_service_ = create_service<slam_interfaces::srv::GetProviderInfo>(
+      "/slam/provider_info",
+      [this](slam_interfaces::srv::GetProviderInfo::Request::SharedPtr request,
+             slam_interfaces::srv::GetProviderInfo::Response::SharedPtr
+                 response) {
+        handleGetProviderInfo(std::move(request), std::move(response));
+      });
   save_map_service_ = create_service<slam_interfaces::srv::SaveMap>(
       "/slam/save_map",
       [this](slam_interfaces::srv::SaveMap::Request::SharedPtr request,
@@ -146,6 +204,19 @@ SlamLifecycleNode::SlamLifecycleNode(const rclcpp::NodeOptions& options)
              slam_interfaces::srv::ResetSession::Response::SharedPtr response) {
         handleResetSession(std::move(request), std::move(response));
       });
+  initial_pose_publisher_ =
+      create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>(
+          "/initialpose", rclcpp::QoS(1).reliable().transient_local());
+  set_initial_pose_service_ =
+      create_service<slam_interfaces::srv::SetInitialPose>(
+          "/slam/set_initial_pose",
+          [this](
+              slam_interfaces::srv::SetInitialPose::Request::SharedPtr request,
+              slam_interfaces::srv::SetInitialPose::Response::SharedPtr
+                  response) {
+            handleSetInitialPose(std::move(request), std::move(response));
+          });
+  capability_snapshot_ = staticCapabilities();
 }
 
 SlamLifecycleNode::~SlamLifecycleNode() noexcept {
@@ -348,20 +419,103 @@ SlamLifecycleNode::readRuntimeConfiguration() const {
   }
 }
 
+Result<ProviderDescription> SlamLifecycleNode::readProviderDescription()
+    const {
+  try {
+    ProviderDescription description;
+    description.id = get_parameter("provider.id").as_string();
+    description.version_major =
+        get_parameter("provider.version.major").as_int();
+    description.version_minor =
+        get_parameter("provider.version.minor").as_int();
+    if (description.id.empty()) {
+      return Result<ProviderDescription>::failure(configurationError(
+          "provider.id", "readProviderDescription",
+          "provider id must not be empty"));
+    }
+    if (description.version_major < 0 ||
+        description.version_major > kMaxProviderVersionComponent ||
+        description.version_minor < 0 ||
+        description.version_minor > kMaxProviderVersionComponent) {
+      return Result<ProviderDescription>::failure(configurationError(
+          "provider.version", "readProviderDescription",
+          "provider version components must be within [0, 4294967295]"));
+    }
+    return Result<ProviderDescription>::success(std::move(description));
+  } catch (const std::exception& exception) {
+    return Result<ProviderDescription>::failure(configurationError(
+        "provider", "readProviderDescription", exception.what()));
+  }
+}
+
+CapabilitySnapshot SlamLifecycleNode::staticCapabilities() const {
+  CapabilityDerivationInput input;
+  input.pose_odometry_output = output_publishers_ != nullptr;
+  input.save_map_endpoint = save_map_service_ != nullptr;
+  input.load_map_endpoint = load_map_service_ != nullptr;
+  input.reset_session_endpoint = reset_session_service_ != nullptr;
+  input.diagnostics = diagnostics_publisher_ != nullptr;
+  return deriveCapabilitySnapshot(input);
+}
+
+CapabilitySnapshot SlamLifecycleNode::runtimeCapabilitiesFor(
+    const plugin_loader::LoadedPluginSet& plugins,
+    bool localization_channel_available) const {
+  CapabilityDerivationInput input;
+  input.pose_odometry_output = output_publishers_ != nullptr;
+  input.save_map_endpoint = save_map_service_ != nullptr;
+  input.load_map_endpoint = load_map_service_ != nullptr;
+  input.reset_session_endpoint = reset_session_service_ != nullptr;
+  input.diagnostics = diagnostics_publisher_ != nullptr;
+  input.source = plugins.source().plugin != nullptr;
+  input.backend = plugins.plugins().backend.plugin != nullptr;
+  input.global_map = plugins.plugins().global_map.plugin != nullptr;
+  input.projection = plugins.plugins().projection.plugin != nullptr;
+  // Localization is available only when the configured source accepts the
+  // versioned localization callback. Load-map and initial-pose readiness are
+  // checked again at activation so capability advertisement never bypasses
+  // the runtime safety gate.
+  input.localization_pose = localization_channel_available;
+  return deriveCapabilitySnapshot(input);
+}
+
+OperatingMode SlamLifecycleNode::queryMode() {
+  if (get_current_state().id() !=
+      lifecycle_msgs::msg::State::PRIMARY_STATE_UNCONFIGURED) {
+    return operating_mode_;
+  }
+  try {
+    const std::string mode = get_parameter("mode").as_string();
+    if (mode == "localization") return OperatingMode::Localization;
+    if (mode == "validation") return OperatingMode::Validation;
+  } catch (const std::exception&) {
+  }
+  return OperatingMode::Mapping;
+}
+
 rcl_interfaces::msg::SetParametersResult
 SlamLifecycleNode::validateParameterChange(
     const std::vector<rclcpp::Parameter>& parameters) {
   rcl_interfaces::msg::SetParametersResult result;
   result.successful = true;
-  if (get_current_state().id() !=
-      lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE) {
+  for (const auto& parameter : parameters) {
+    if (parameter.get_name() == "provider.capabilities") {
+      result.successful = false;
+      result.reason =
+          "provider capabilities are derived from the assembled runtime and "
+          "cannot be set";
+      return result;
+    }
+  }
+  if (get_current_state().id() ==
+      lifecycle_msgs::msg::State::PRIMARY_STATE_UNCONFIGURED) {
     return result;
   }
   for (const auto& parameter : parameters) {
     if (isProtectedParameter(parameter.get_name())) {
       result.successful = false;
       result.reason =
-          "SLAM configuration is immutable while active; deactivate, cleanup, "
+          "SLAM configuration is immutable outside UNCONFIGURED; cleanup, "
           "change configuration, then configure/activate again or restart";
       return result;
     }
@@ -393,6 +547,12 @@ SlamLifecycleNode::CallbackReturn SlamLifecycleNode::on_configure(
     return CallbackReturn::FAILURE;
   }
 
+  auto provider = readProviderDescription();
+  if (!provider.ok()) {
+    logFailure(provider.status, "configure");
+    return CallbackReturn::FAILURE;
+  }
+
   plugin_loader::PluginSetLoader loader;
   auto loaded_result = loader.load(configuration.value->plugins);
   if (!loaded_result.ok()) {
@@ -401,10 +561,25 @@ SlamLifecycleNode::CallbackReturn SlamLifecycleNode::on_configure(
   }
   plugin_loader::LoadedPluginSet candidate_plugins =
       std::move(*loaded_result.value);
+
   auto candidate_engine = std::make_unique<Engine>();
   const auto& source = candidate_plugins.source();
   bool source_attached = false;
   const auto release_source = [&]() {
+    if (localization_callback_attached_) {
+      static_cast<void>(invokeSource(source, "setLocalizationCallback",
+                                     [](auto& plugin) {
+                                       return plugin.setLocalizationCallback({});
+                                     }));
+      localization_callback_attached_ = false;
+    }
+    if (odometry_callback_attached_) {
+      static_cast<void>(invokeSource(source, "setOdometryCallback",
+                                     [](auto& plugin) {
+                                       return plugin.setOdometryCallback({});
+                                     }));
+      odometry_callback_attached_ = false;
+    }
     static_cast<void>(
         invokeSource(source, "setFrameCallback",
                      [](auto& plugin) { return plugin.setFrameCallback({}); }));
@@ -426,6 +601,49 @@ SlamLifecycleNode::CallbackReturn SlamLifecycleNode::on_configure(
     });
   }
   if (status.isOk()) {
+    // Optional continuous canonical odometry channel (phase 2C). A source
+    // that does not support it (e.g. the legacy in-process adapter with its
+    // TF fallback) reports unsupported; that is informational, the provider
+    // TF fallback path is kept and configuration continues.
+    const Status odometry_status =
+        invokeSource(source, "setOdometryCallback", [this](auto& plugin) {
+          return plugin.setOdometryCallback(
+              [this](const nav_msgs::msg::Odometry& odometry) {
+                acceptOdometry(odometry);
+              });
+        });
+    if (odometry_status.isOk()) {
+      odometry_callback_attached_ = true;
+    } else {
+      RCLCPP_WARN(get_logger(),
+                  "source plugin does not provide continuous canonical "
+                  "odometry (%s); odom->base_link TF, if any, must come from "
+                  "the provider fallback",
+                  odometry_status.message.c_str());
+    }
+  }
+  if (status.isOk()) {
+    const Status localization_status =
+        invokeSource(source, "setLocalizationCallback", [this](auto& plugin) {
+          return plugin.setLocalizationCallback(
+              [this](const slam_interfaces::msg::ProviderLocalizationPoseV1&
+                         localization) { acceptLocalization(localization); });
+        });
+    if (localization_status.isOk()) {
+      localization_callback_attached_ = true;
+    } else if (configuration.value->mode == OperatingMode::Localization) {
+      status = localization_status;
+    }
+  }
+
+  CapabilitySnapshot candidate_capabilities =
+      runtimeCapabilitiesFor(candidate_plugins,
+                             localization_callback_attached_);
+  if (status.isOk()) {
+    status = validateCapabilities(configuration.value->mode,
+                                  candidate_capabilities.capabilities);
+  }
+  if (status.isOk()) {
     status = invokeSource(source, "configure", [&source](auto& plugin) {
       return plugin.configure(source.parameters);
     });
@@ -442,6 +660,7 @@ SlamLifecycleNode::CallbackReturn SlamLifecycleNode::on_configure(
 
   operating_mode_ = configuration.value->mode;
   frame_names_ = std::move(configuration.value->frames);
+  capability_snapshot_ = std::move(candidate_capabilities);
   optimization_period_ =
       std::chrono::milliseconds(configuration.value->optimization_period_ms);
   plugin_class_ids_ = {
@@ -472,6 +691,20 @@ SlamLifecycleNode::CallbackReturn SlamLifecycleNode::on_configure(
 SlamLifecycleNode::CallbackReturn SlamLifecycleNode::on_activate(
     const rclcpp_lifecycle::State&) {
   if (!engine_ || !loaded_plugins_) return CallbackReturn::FAILURE;
+  if (const Status capability_status = validateCapabilities(
+          operating_mode_, capability_snapshot_.capabilities);
+      !capability_status.isOk()) {
+    logFailure(capability_status, "activate");
+    return CallbackReturn::FAILURE;
+  }
+  if (operating_mode_ == OperatingMode::Localization &&
+      (!loaded_map_archive_.has_value() || !initial_pose_set_)) {
+    logFailure(Status::error(
+                   ErrorCode::InvalidState, "slam_node", "activate",
+                   "localization requires a loaded map and an accepted initial pose"),
+               "activate");
+    return CallbackReturn::FAILURE;
+  }
   const auto& source = loaded_plugins_->source();
   Status status = invokeSource(source, "resetSession", [](auto& plugin) {
     return plugin.resetSession();
@@ -571,6 +804,23 @@ Status SlamLifecycleNode::teardownRuntime(bool stop_active) noexcept {
       preserveFirstError(first_error, output_publishers_->deactivate());
     }
     if (loaded_plugins_) {
+      if (localization_callback_attached_) {
+        preserveFirstError(
+            first_error,
+            invokeSource(loaded_plugins_->source(),
+                         "setLocalizationCallback", [](auto& plugin) {
+                           return plugin.setLocalizationCallback({});
+                         }));
+        localization_callback_attached_ = false;
+      }
+      if (odometry_callback_attached_) {
+        preserveFirstError(first_error,
+                           invokeSource(loaded_plugins_->source(),
+                                        "setOdometryCallback", [](auto& plugin) {
+                                          return plugin.setOdometryCallback({});
+                                        }));
+        odometry_callback_attached_ = false;
+      }
       preserveFirstError(first_error,
                          invokeSource(loaded_plugins_->source(),
                                       "setFrameCallback", [](auto& plugin) {
@@ -587,10 +837,13 @@ Status SlamLifecycleNode::teardownRuntime(bool stop_active) noexcept {
     }
     engine_.reset();
     loaded_plugins_.reset();
+    capability_snapshot_ = staticCapabilities();
     output_timer_.reset();
     plugin_class_ids_ = PluginClassIds{};
     parameter_summary_.clear();
     loaded_map_archive_.reset();
+    initial_pose_set_ = false;
+    accepted_localization_poses_ = 0;
   } catch (const std::exception& exception) {
     preserveFirstError(first_error,
                        Status::error(ErrorCode::InternalError, "slam_node",
@@ -681,6 +934,57 @@ EngineOutputSnapshot SlamLifecycleNode::publicationSnapshot() const {
   return snapshot;
 }
 
+void SlamLifecycleNode::handleGetProviderInfo(
+    const slam_interfaces::srv::GetProviderInfo::Request::SharedPtr,
+    slam_interfaces::srv::GetProviderInfo::Response::SharedPtr response) noexcept {
+  try {
+    auto description = readProviderDescription();
+    if (!description.ok()) {
+      response->success = false;
+      response->error_message = description.status.message;
+      return;
+    }
+    response->success = true;
+    response->error_message.clear();
+    auto& info = response->info;
+    info.contract_major = kContractMajor;
+    info.contract_minor = kContractMinor;
+    info.provider_id = description.value->id;
+    info.provider_major =
+        static_cast<std::uint32_t>(description.value->version_major);
+    info.provider_minor =
+        static_cast<std::uint32_t>(description.value->version_minor);
+    switch (queryMode()) {
+      case OperatingMode::Mapping:
+        info.mode = slam_interfaces::msg::ProviderInfo::MODE_MAPPING;
+        break;
+      case OperatingMode::Localization:
+        info.mode = slam_interfaces::msg::ProviderInfo::MODE_LOCALIZATION;
+        break;
+      case OperatingMode::Validation:
+        info.mode = slam_interfaces::msg::ProviderInfo::MODE_VALIDATION;
+        break;
+    }
+    info.lifecycle_state = get_current_state().id();
+    // Unified runtime health snapshot shared with the diagnostics path:
+    // lifecycle state, source/engine plugin health, and TF availability.
+    HealthSnapshotInput health_input;
+    collectHealthInput(health_input,
+                       engine_ ? engine_->outputSnapshot()
+                               : EngineOutputSnapshot{});
+    const HealthSnapshot health = computeHealthSnapshot(health_input);
+    info.health = health.state;
+    info.health_message = health.message;
+    info.capabilities = capability_snapshot_.capabilities;
+  } catch (const std::exception& exception) {
+    response->success = false;
+    response->error_message = exception.what();
+  } catch (...) {
+    response->success = false;
+    response->error_message = "unknown exception while querying provider info";
+  }
+}
+
 void SlamLifecycleNode::handleSaveMap(
     const slam_interfaces::srv::SaveMap::Request::SharedPtr request,
     slam_interfaces::srv::SaveMap::Response::SharedPtr response) noexcept {
@@ -731,6 +1035,8 @@ void SlamLifecycleNode::handleLoadMap(
         if (status.isOk()) status = engine_->resetSession();
         if (status.isOk()) {
           loaded_map_archive_ = std::move(*archive.value);
+          initial_pose_set_ = false;
+          accepted_localization_poses_ = 0;
         }
       }
     }
@@ -742,6 +1048,50 @@ void SlamLifecycleNode::handleLoadMap(
                            "unknown exception");
   }
   setServiceResponse(status, *response);
+}
+
+void SlamLifecycleNode::handleSetInitialPose(
+    const slam_interfaces::srv::SetInitialPose::Request::SharedPtr request,
+    slam_interfaces::srv::SetInitialPose::Response::SharedPtr response) noexcept {
+  Status status = Status::okStatus();
+  try {
+    if (!engine_ || !loaded_plugins_ ||
+        get_current_state().id() !=
+            lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE) {
+      status = Status::error(
+          ErrorCode::InvalidState, "slam_node", "setInitialPose",
+          "initial pose is accepted only while configured and inactive");
+    } else if (operating_mode_ != OperatingMode::Localization) {
+      status = Status::error(ErrorCode::InvalidState, "slam_node",
+                             "setInitialPose",
+                             "initial pose requires localization mode");
+    } else if (!loaded_map_archive_.has_value()) {
+      status = Status::error(ErrorCode::InvalidState, "slam_node",
+                             "setInitialPose",
+                             "load a map before setting the initial pose");
+    } else if (request->initial_pose.header.frame_id != frame_names_.map ||
+               !finitePoseWithCovariance(request->initial_pose.pose)) {
+      status = Status::error(
+          ErrorCode::InvalidData, "slam_node", "setInitialPose",
+          "initial pose frame, quaternion, or covariance is invalid");
+    } else {
+      auto initial_pose = request->initial_pose;
+      if (rclcpp::Time(initial_pose.header.stamp, RCL_ROS_TIME).nanoseconds() <=
+          0) {
+        initial_pose.header.stamp = get_clock()->now();
+      }
+      initial_pose_publisher_->publish(initial_pose);
+      initial_pose_set_ = true;
+    }
+  } catch (const std::exception& exception) {
+    status = Status::error(ErrorCode::InternalError, "slam_node",
+                           "setInitialPose", exception.what());
+  } catch (...) {
+    status = Status::error(ErrorCode::InternalError, "slam_node",
+                           "setInitialPose", "unknown exception");
+  }
+  response->success = status.isOk();
+  response->message = status.isOk() ? "ok" : status.message;
 }
 
 void SlamLifecycleNode::handleResetSession(
@@ -759,6 +1109,10 @@ void SlamLifecycleNode::handleResetSession(
       status = invokeSource(loaded_plugins_->source(), "resetSession",
                             [](auto& plugin) { return plugin.resetSession(); });
       if (status.isOk()) status = engine_->resetSession();
+      if (status.isOk()) {
+        initial_pose_set_ = false;
+        accepted_localization_poses_ = 0;
+      }
       if (status.isOk() && !request->preserve_loaded_map) {
         loaded_map_archive_.reset();
       }
@@ -771,6 +1125,114 @@ void SlamLifecycleNode::handleResetSession(
                            "resetSession", "unknown exception");
   }
   setServiceResponse(status, *response);
+}
+
+void SlamLifecycleNode::collectHealthInput(
+    HealthSnapshotInput& input,
+    const EngineOutputSnapshot& snapshot) noexcept {
+  input.lifecycle_state = get_current_state().id();
+  input.engine_metrics = snapshot.metrics;
+  if (loaded_plugins_ && loaded_plugins_->source().plugin) {
+    try {
+      input.source_health = loaded_plugins_->source().plugin->health();
+    } catch (...) {
+      input.source_health.state = HealthState::Error;
+      input.source_health.last_error = ErrorCode::InternalError;
+      input.source_health.message = "source health() threw an exception";
+    }
+  }
+  input.tf_available = tf_publisher_ && tf_publisher_->hasPublished();
+}
+
+void SlamLifecycleNode::acceptOdometry(
+    const nav_msgs::msg::Odometry& odometry) noexcept {
+  if (!accepting_frames_.load(std::memory_order_acquire) || !tf_publisher_) {
+    return;
+  }
+  try {
+    const Status status = tf_publisher_->publishOdomToBase(odometry);
+    if (!status.isOk()) logFailure(status, "publish odometry TF");
+  } catch (const std::exception& exception) {
+    logFailure(Status::error(ErrorCode::InternalError, "slam_node",
+                             "publish odometry TF", exception.what()),
+               "publish odometry TF");
+  } catch (...) {
+    logFailure(Status::error(ErrorCode::InternalError, "slam_node",
+                             "publish odometry TF", "unknown exception"),
+               "publish odometry TF");
+  }
+}
+
+void SlamLifecycleNode::acceptLocalization(
+    const slam_interfaces::msg::ProviderLocalizationPoseV1& localization)
+    noexcept {
+  if (!accepting_frames_.load(std::memory_order_acquire) ||
+      operating_mode_ != OperatingMode::Localization ||
+      !loaded_map_archive_.has_value() || !initial_pose_set_ ||
+      !tf_publisher_ || !output_publishers_) {
+    return;
+  }
+  try {
+    if (!localization.converged ||
+        localization.map_frame != frame_names_.map ||
+        localization.odom_frame != frame_names_.odom ||
+        localization.base_frame != frame_names_.base ||
+        !finitePoseWithCovariance(localization.map_pose) ||
+        !finitePoseWithCovariance(localization.odom_pose)) {
+      logFailure(Status::error(
+                     ErrorCode::InvalidData, "slam_node",
+                     "acceptLocalization",
+                     "provider localization pose did not pass the canonical contract"),
+                 "accept localization");
+      return;
+    }
+
+    const rclcpp::Time stamp(localization.measurement_stamp, RCL_ROS_TIME);
+    if (stamp.nanoseconds() <= 0) return;
+
+    RosOutputBatch batch;
+    geometry_msgs::msg::PoseWithCovarianceStamped pose;
+    pose.header.frame_id = frame_names_.map;
+    pose.header.stamp = localization.measurement_stamp;
+    pose.pose = localization.map_pose;
+    batch.pose = pose;
+
+    nav_msgs::msg::Odometry localized_odometry;
+    localized_odometry.header = pose.header;
+    localized_odometry.child_frame_id = frame_names_.base;
+    localized_odometry.pose = localization.map_pose;
+    batch.odometry = localized_odometry;
+
+    const Pose3D T_map_base = poseFromRos(localization.map_pose.pose);
+    const Pose3D T_odom_base = poseFromRos(localization.odom_pose.pose);
+    const Pose3D T_map_odom = Pose3D::fromIsometry(
+        T_map_base.toIsometry() * T_odom_base.toIsometry().inverse());
+    geometry_msgs::msg::TransformStamped map_to_odom;
+    map_to_odom.header.frame_id = frame_names_.map;
+    map_to_odom.header.stamp = localization.measurement_stamp;
+    map_to_odom.child_frame_id = frame_names_.odom;
+    map_to_odom.transform = transformFromPose(T_map_odom);
+
+    const Status published = output_publishers_->publish(batch);
+    if (!published.isOk()) {
+      logFailure(published, "publish localization");
+      return;
+    }
+    const Status tf_status = tf_publisher_->publish(map_to_odom);
+    if (!tf_status.isOk()) {
+      logFailure(tf_status, "publish localization TF");
+      return;
+    }
+    ++accepted_localization_poses_;
+  } catch (const std::exception& exception) {
+    logFailure(Status::error(ErrorCode::InternalError, "slam_node",
+                             "acceptLocalization", exception.what()),
+               "accept localization");
+  } catch (...) {
+    logFailure(Status::error(ErrorCode::InternalError, "slam_node",
+                             "acceptLocalization", "unknown exception"),
+               "accept localization");
+  }
 }
 
 DiagnosticsInput SlamLifecycleNode::diagnosticsInput(
@@ -787,20 +1249,14 @@ DiagnosticsInput SlamLifecycleNode::diagnosticsInput(
       input.mode = slam_interfaces::msg::SystemStatus::MODE_VALIDATION;
       break;
   }
-  input.lifecycle_state = get_current_state().id();
   input.frames = frame_names_;
   input.snapshot = snapshot;
   input.plugin_class_ids = plugin_class_ids_;
-  if (loaded_plugins_ && loaded_plugins_->source().plugin) {
-    try {
-      input.source_health = loaded_plugins_->source().plugin->health();
-    } catch (...) {
-      input.source_health.state = HealthState::Error;
-      input.source_health.last_error = ErrorCode::InternalError;
-      input.source_health.message = "source health() threw an exception";
-    }
-  }
-  input.tf_available = tf_publisher_ && tf_publisher_->hasPublished();
+  HealthSnapshotInput health_input;
+  collectHealthInput(health_input, snapshot);
+  input.lifecycle_state = health_input.lifecycle_state;
+  input.source_health = health_input.source_health;
+  input.tf_available = health_input.tf_available;
   if (input.tf_available) {
     input.tf_age_ms =
         (now - tf_publisher_->lastPublishTime()).nanoseconds() / 1'000'000LL;
@@ -836,6 +1292,16 @@ void SlamLifecycleNode::publishRuntimeOutputs(
     if (!converted.ok()) {
       logFailure(converted.status, "publish outputs");
     } else {
+      // A loaded mapping archive supplies only immutable map artifacts during
+      // localization. Live pose, odometry and map->odom come exclusively from
+      // the localization provider callback and must never be overwritten by
+      // the final mapping pose stored in the archive.
+      if (operating_mode_ == OperatingMode::Localization) {
+        converted.value->pose.reset();
+        converted.value->odometry.reset();
+        converted.value->path.reset();
+        converted.value->map_to_odom.reset();
+      }
       const Status published = output_publishers_->publish(*converted.value);
       if (!published.isOk()) logFailure(published, "publish outputs");
       if (converted.value->map_to_odom.has_value()) {
@@ -848,6 +1314,31 @@ void SlamLifecycleNode::publishRuntimeOutputs(
         diagnostics_publisher_->publish(diagnosticsInput(snapshot, now), now);
     if (!diagnostic_status.isOk()) {
       logFailure(diagnostic_status, "publish diagnostics");
+    }
+    const auto& loop_metrics = snapshot.metrics;
+    RCLCPP_INFO(
+        get_logger(),
+        "loop rejection breakdown: candidates=%zu constraints=%zu rejected=%zu "
+        "[missing_history=%zu submap=%zu fitness=%zu overlap=%zu "
+        "translation=%zu rotation=%zu constraint=%zu other=%zu]",
+        loop_metrics.loop_candidates,
+        snapshot.session_state.loop_constraints,
+        loop_metrics.loop_registration_rejected,
+        loop_metrics.loop_rejected_missing_history,
+        loop_metrics.loop_rejected_submap, loop_metrics.loop_rejected_fitness,
+        loop_metrics.loop_rejected_overlap,
+        loop_metrics.loop_rejected_translation,
+        loop_metrics.loop_rejected_rotation,
+        loop_metrics.loop_rejected_constraint, loop_metrics.loop_rejected_other);
+    if (!snapshot.accepted_loop_constraints.empty()) {
+      std::string accepted;
+      for (const auto& constraint : snapshot.accepted_loop_constraints) {
+        if (!accepted.empty()) accepted += ", ";
+        accepted += std::to_string(constraint.from) + "->" +
+                    std::to_string(constraint.to);
+      }
+      RCLCPP_INFO(get_logger(), "accepted loop constraints: %s",
+                  accepted.c_str());
     }
   } catch (const std::exception& exception) {
     logFailure(Status::error(ErrorCode::InternalError, "slam_node",

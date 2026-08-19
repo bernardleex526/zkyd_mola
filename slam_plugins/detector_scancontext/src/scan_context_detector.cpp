@@ -30,6 +30,7 @@ struct ScanContextDetector::Impl {
   std::int64_t min_keyframe_gap = 20;
   double max_radius_m = 80.0;
   double score_threshold = 0.6;
+  std::int64_t max_candidates = 1;
   ModuleHealth module_health;
 
   struct Entry {
@@ -124,10 +125,11 @@ Status ScanContextDetector::configure(const ParameterMap& parameters) {
   if (!read_integer("rings", candidate.rings) ||
       !read_integer("sectors", candidate.sectors) ||
       !read_integer("min_keyframe_gap", candidate.min_keyframe_gap) ||
+      !read_integer("max_candidates", candidate.max_candidates) ||
       !read_double("max_radius_m", candidate.max_radius_m) ||
       !read_double("score_threshold", candidate.score_threshold) ||
       candidate.rings <= 0 || candidate.sectors <= 0 ||
-      candidate.min_keyframe_gap < 0 ||
+      candidate.min_keyframe_gap < 0 || candidate.max_candidates <= 0 ||
       !std::isfinite(candidate.max_radius_m) || candidate.max_radius_m <= 0.0 ||
       !std::isfinite(candidate.score_threshold) ||
       candidate.score_threshold < 0.0 || candidate.score_threshold > 1.0) {
@@ -199,7 +201,7 @@ Result<std::vector<LoopCandidate>> ScanContextDetector::detect(
   }
 
   const std::vector<double> query = impl_->descriptor(frame.local_cloud);
-  std::optional<LoopCandidate> best;
+  std::vector<LoopCandidate> candidates;
   for (const auto& entry : impl_->entries) {
     const KeyframeId gap = frame.keyframe_id > entry.first
                                ? frame.keyframe_id - entry.first
@@ -208,29 +210,33 @@ Result<std::vector<LoopCandidate>> ScanContextDetector::detect(
       continue;
     }
     const Impl::Match match = impl_->similarity(query, entry.second.descriptor);
-    if (match.score >= impl_->score_threshold &&
-        (!best.has_value() || match.score > best->descriptor_score)) {
-      LoopCandidate candidate;
-      candidate.keyframe_id = entry.first;
-      candidate.descriptor_score = match.score;
-      candidate.initial_guess.t =
-          frame.T_odom_base.relativeTo(entry.second.pose).t;
-      const double sector_angle =
-          2.0 * std::acos(-1.0) / static_cast<double>(impl_->sectors);
-      double yaw = static_cast<double>(match.sector_shift) * sector_angle;
-      if (yaw > std::acos(-1.0)) {
-        yaw -= 2.0 * std::acos(-1.0);
-      }
-      candidate.initial_guess.q =
-          Eigen::Quaterniond(Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()));
-      best = candidate;
+    if (match.score < impl_->score_threshold) {
+      continue;
     }
+    LoopCandidate candidate;
+    candidate.keyframe_id = entry.first;
+    candidate.descriptor_score = match.score;
+    candidate.initial_guess.t = frame.T_odom_base.relativeTo(entry.second.pose).t;
+    const double sector_angle =
+        2.0 * std::acos(-1.0) / static_cast<double>(impl_->sectors);
+    double yaw = static_cast<double>(match.sector_shift) * sector_angle;
+    if (yaw > std::acos(-1.0)) {
+      yaw -= 2.0 * std::acos(-1.0);
+    }
+    candidate.initial_guess.q =
+        Eigen::Quaterniond(Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()));
+    candidates.push_back(candidate);
   }
-  std::vector<LoopCandidate> result;
-  if (best.has_value()) {
-    result.push_back(*best);
+  std::sort(
+      candidates.begin(), candidates.end(), [](const LoopCandidate& a,
+                                               const LoopCandidate& b) {
+        return a.descriptor_score > b.descriptor_score;
+      });
+  if (candidates.size() >
+      static_cast<std::size_t>(impl_->max_candidates)) {
+    candidates.resize(static_cast<std::size_t>(impl_->max_candidates));
   }
-  return Result<std::vector<LoopCandidate>>::success(std::move(result));
+  return Result<std::vector<LoopCandidate>>::success(std::move(candidates));
 }
 
 }  // namespace zkyd

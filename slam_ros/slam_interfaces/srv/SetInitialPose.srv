@@ -1,0 +1,17 @@
+# Requests the provider to seed its localization with an initial pose. V1
+# contract: this shape is frozen; any field shape change requires a V2
+# service. The endpoint is implemented in a later phase.
+#
+# Constraints (phase 1 / first cut):
+#  - Accepted only in localization mode and while the provider is INACTIVE
+#    (not yet tracking). Setting an initial pose on an active provider or in
+#    mapping mode is rejected.
+#  - initial_pose.header.frame_id must be the configured map frame.
+#  - The pose translation and quaternion and every covariance element must be
+#    finite (no NaN/Inf), and the quaternion must be normalized.
+#  - A successful response means the provider has established the localization
+#    initial value and is ready to begin tracking from it.
+geometry_msgs/PoseWithCovarianceStamped initial_pose
+---
+bool success
+string message

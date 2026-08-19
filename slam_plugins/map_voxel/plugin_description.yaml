@@ -8,6 +8,10 @@ parameters:
     required: false
     default: 0.1
     minimum: 0.001
+  map_frame:
+    type: string
+    required: false
+    default: "map"
   t_base_cloud:
     type: double_array
     required: false

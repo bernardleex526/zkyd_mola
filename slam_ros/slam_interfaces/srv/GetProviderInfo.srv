@@ -1,0 +1,4 @@
+---
+slam_interfaces/ProviderInfo info
+bool success
+string error_message

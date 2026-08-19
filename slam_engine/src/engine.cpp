@@ -4,10 +4,12 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstdio>
 #include <exception>
 #include <functional>
 #include <future>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -559,6 +561,7 @@ void Engine::processLoopQuery(LocalMapFrame frame,
           candidate.keyframe_id == frame.keyframe_id) {
         std::lock_guard<std::mutex> lock(runtime_->mutex);
         ++runtime_->metrics.loop_registration_rejected;
+        ++runtime_->metrics.loop_rejected_missing_history;
         continue;
       }
 
@@ -566,6 +569,7 @@ void Engine::processLoopQuery(LocalMapFrame frame,
       if (!built_submap.ok()) {
         std::lock_guard<std::mutex> lock(runtime_->mutex);
         ++runtime_->metrics.loop_registration_rejected;
+        ++runtime_->metrics.loop_rejected_submap;
         continue;
       }
       LocalSubmap submap = std::move(built_submap.value->submap);
@@ -605,20 +609,52 @@ void Engine::processLoopQuery(LocalMapFrame frame,
           (result.T_candidate_current.t - initial_guess.t).norm();
       const double rotation_deviation =
           result.T_candidate_current.q.angularDistance(initial_guess.q);
-      const bool quality_valid =
-          result.converged && std::isfinite(result.fitness) &&
-          result.fitness <= config_.loop_max_fitness &&
-          std::isfinite(result.overlap) &&
-          result.overlap >= config_.loop_min_overlap && result.overlap <= 1.0 &&
-          std::isfinite(translation_deviation) &&
-          translation_deviation <= config_.loop_max_translation_deviation_m &&
-          std::isfinite(rotation_deviation) &&
-          rotation_deviation <= config_.loop_max_rotation_deviation_rad &&
-          validatePose(result.T_candidate_current).isOk() &&
-          validateInformation(result.information).isOk();
-      if (!quality_valid) {
+      enum class RejectReason {
+        None,
+        Fitness,
+        Overlap,
+        Translation,
+        Rotation,
+        Other,
+      };
+      RejectReason reject = RejectReason::None;
+      if (!result.converged || !std::isfinite(result.fitness) ||
+          !std::isfinite(result.overlap) || !std::isfinite(translation_deviation) ||
+          !std::isfinite(rotation_deviation) ||
+          !validatePose(result.T_candidate_current).isOk() ||
+          !validateInformation(result.information).isOk()) {
+        reject = RejectReason::Other;
+      } else if (result.fitness > config_.loop_max_fitness) {
+        reject = RejectReason::Fitness;
+      } else if (result.overlap < config_.loop_min_overlap ||
+                 result.overlap > 1.0) {
+        reject = RejectReason::Overlap;
+      } else if (translation_deviation > config_.loop_max_translation_deviation_m) {
+        reject = RejectReason::Translation;
+      } else if (rotation_deviation > config_.loop_max_rotation_deviation_rad) {
+        reject = RejectReason::Rotation;
+      }
+      if (reject != RejectReason::None) {
         std::lock_guard<std::mutex> lock(runtime_->mutex);
         ++runtime_->metrics.loop_registration_rejected;
+        switch (reject) {
+          case RejectReason::Fitness:
+            ++runtime_->metrics.loop_rejected_fitness;
+            break;
+          case RejectReason::Overlap:
+            ++runtime_->metrics.loop_rejected_overlap;
+            break;
+          case RejectReason::Translation:
+            ++runtime_->metrics.loop_rejected_translation;
+            break;
+          case RejectReason::Rotation:
+            ++runtime_->metrics.loop_rejected_rotation;
+            break;
+          case RejectReason::Other:
+          case RejectReason::None:
+            ++runtime_->metrics.loop_rejected_other;
+            break;
+        }
         continue;
       }
 
@@ -632,12 +668,20 @@ void Engine::processLoopQuery(LocalMapFrame frame,
       if (!validateConstraint(constraint).isOk()) {
         std::lock_guard<std::mutex> lock(runtime_->mutex);
         ++runtime_->metrics.loop_registration_rejected;
+        ++runtime_->metrics.loop_rejected_constraint;
         continue;
       }
       {
         std::lock_guard<std::mutex> lock(runtime_->mutex);
         runtime_->pending_loop_constraints.push_back(std::move(constraint));
         runtime_->output.graph_dirty = true;
+        std::fprintf(
+            stderr,
+            "[loop-accepted] to=%lld from=%lld tdev=%.4f rdev=%.4f "
+            "fitness(rmse)=%.5f overlap=%.4f\n",
+            static_cast<long long>(frame.keyframe_id),
+            static_cast<long long>(candidate.keyframe_id), translation_deviation,
+            rotation_deviation, result.fitness, result.overlap);
       }
       break;
     }

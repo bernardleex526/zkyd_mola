@@ -1,11 +1,11 @@
 #include "zkyd_mola/slam_node/diagnostics_publisher.hpp"
 
-#include <algorithm>
-#include <array>
 #include <diagnostic_msgs/msg/diagnostic_status.hpp>
 #include <diagnostic_msgs/msg/key_value.hpp>
 #include <string>
 #include <utility>
+
+#include "zkyd_mola/slam_node/health_snapshot.hpp"
 
 namespace zkyd::slam_node {
 namespace {
@@ -15,33 +15,12 @@ Status stateError(const char* operation, const char* message) {
                        operation, message);
 }
 
-int healthRank(HealthState health) {
-  switch (health) {
-    case HealthState::Healthy:
-      return 0;
-    case HealthState::Degraded:
-      return 1;
-    case HealthState::Error:
-      return 2;
-  }
-  return 2;
-}
-
 void addValue(diagnostic_msgs::msg::DiagnosticStatus& status, std::string key,
               std::string value) {
   diagnostic_msgs::msg::KeyValue item;
   item.key = std::move(key);
   item.value = std::move(value);
   status.values.push_back(std::move(item));
-}
-
-std::string healthMessage(int rank, const Status& last_error,
-                          bool tf_available) {
-  if (!last_error.isOk()) return last_error.message;
-  if (rank >= 2) return "SLAM has an error";
-  if (!tf_available) return "map to odom TF is not available";
-  if (rank == 1) return "SLAM is degraded";
-  return "SLAM is healthy";
 }
 
 }  // namespace
@@ -83,17 +62,17 @@ Status DiagnosticsPublisher::publish(const DiagnosticsInput& input,
   }
 
   const EngineMetrics& metrics = input.snapshot.metrics;
-  int rank = healthRank(input.source_health.state);
-  for (const HealthState health :
-       {metrics.detector_health, metrics.registration_health,
-        metrics.backend_health, metrics.global_map_health,
-        metrics.projection_health}) {
-    rank = std::max(rank, healthRank(health));
-  }
-  if (!metrics.last_error.isOk()) rank = std::max(rank, 1);
-  if (!input.tf_available) rank = std::max(rank, 1);
-  const std::string message =
-      healthMessage(rank, metrics.last_error, input.tf_available);
+  // Single source of truth shared with /slam/provider_info: the unified
+  // runtime health snapshot folds lifecycle state, source/engine plugin
+  // health, and TF availability.
+  HealthSnapshotInput health_input;
+  health_input.lifecycle_state = input.lifecycle_state;
+  health_input.source_health = input.source_health;
+  health_input.engine_metrics = metrics;
+  health_input.tf_available = input.tf_available;
+  const HealthSnapshot health = computeHealthSnapshot(health_input);
+  const int rank = health.state;
+  const std::string& message = health.message;
 
   slam_interfaces::msg::SystemStatus system;
   system.header.frame_id = input.frames.map;

@@ -31,6 +31,7 @@ struct VoxelGlobalMap::Impl {
   bool configured = false;
   bool active = false;
   double voxel_leaf_size_m = 0.1;
+  std::string map_frame_ = "map";
   Pose3D T_base_cloud;
   ModuleHealth module_health;
   std::shared_ptr<const MapRevision> current_snapshot;
@@ -57,6 +58,16 @@ Status VoxelGlobalMap::configure(const ParameterMap& parameters) {
     }
     leaf_size = *value;
   }
+  std::string map_frame = "map";
+  if (const auto iterator = parameters.find("map_frame");
+      iterator != parameters.end()) {
+    const std::string* value = std::get_if<std::string>(&iterator->second);
+    if (value == nullptr || value->empty()) {
+      return error(ErrorCode::InvalidConfig, "configure",
+                   "map_frame must be a non-empty string");
+    }
+    map_frame = *value;
+  }
   if (const auto iterator = parameters.find("t_base_cloud");
       iterator != parameters.end()) {
     const auto* values =
@@ -74,6 +85,7 @@ Status VoxelGlobalMap::configure(const ParameterMap& parameters) {
   }
 
   impl_->voxel_leaf_size_m = leaf_size;
+  impl_->map_frame_ = map_frame;
   impl_->T_base_cloud = extrinsic;
   impl_->configured = true;
   return Status::okStatus();
@@ -179,7 +191,7 @@ Result<MapRevision> VoxelGlobalMap::rebuild(
 
   MapRevision built;
   built.revision_id = trajectory.revision_id;
-  built.frame_id = "map";
+  built.frame_id = impl_->map_frame_;
   try {
     built.points = build_buffer.downsampleVoxel(leaf_size);
   } catch (const std::exception& exception) {

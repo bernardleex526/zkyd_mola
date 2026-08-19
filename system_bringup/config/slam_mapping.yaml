@@ -44,15 +44,22 @@ slam_node:
         type: zkyd_mola/ScanContextDetector
         manifest: package://detector_scancontext/plugin_description.yaml
         required_capabilities: [loop_candidates]
+        params:
+          score_threshold: 0.55
+          min_keyframe_gap: 15
       registration:
         name: loop_registration
         type: zkyd_mola/Open3dGicpRegistration
         manifest: package://registration_open3d/plugin_description.yaml
         required_capabilities: [registration]
         params:
-          max_correspondence_distance_m: 1.0
+          max_correspondence_distance_m: 2.0
           min_overlap: 0.30
           max_fitness: 0.35
+          max_iterations: 150
+          relative_fitness: 0.00000001
+          relative_rmse: 0.00000001
+          voxel_downsample_m: 0.0
       backend:
         name: pose_graph
         type: zkyd_mola/GtsamBackend

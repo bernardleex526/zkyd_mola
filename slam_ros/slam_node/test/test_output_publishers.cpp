@@ -129,7 +129,7 @@ TEST(OutputPublishers, LifecycleQosTfDiagnosticsAndStatusAreObservable) {
 
   DiagnosticsInput input;
   input.mode = slam_interfaces::msg::SystemStatus::MODE_MAPPING;
-  input.lifecycle_state = 3;
+  input.lifecycle_state = 2;  // PRIMARY_STATE_ACTIVE, as when published
   input.frames.map = "map";
   input.snapshot.session_state.accepted_frames = 2;
   input.snapshot.session_state.trajectory_revision = 3;
@@ -198,6 +198,62 @@ TEST(OutputPublishers, LifecycleQosTfDiagnosticsAndStatusAreObservable) {
   static_cast<void>(tf_sub);
   static_cast<void>(diagnostics_sub);
   static_cast<void>(status_sub);
+}
+
+// Pure validation test: exercises the odom->base_link path of TfPublisher
+// through status codes and state, without depending on any DDS delivery.
+TEST(TfPublisher, OdomToBaseRequiresActivationAndStrictlyIncreasingStamps) {
+  auto lifecycle =
+      std::make_shared<rclcpp_lifecycle::LifecycleNode>("tf_fixture");
+  TfPublisher tf(*lifecycle);
+
+  nav_msgs::msg::Odometry odometry;
+  odometry.header.frame_id = "odom";
+  odometry.child_frame_id = "base_link";
+  odometry.pose.pose.orientation.w = 1.0;
+
+  // Nothing is published before activate().
+  EXPECT_EQ(tf.publishOdomToBase(odometry).code, ErrorCode::InvalidState);
+  EXPECT_FALSE(tf.active());
+  EXPECT_FALSE(tf.hasPublishedOdomToBase());
+
+  ASSERT_TRUE(tf.activate().isOk());
+
+  // Non-positive timestamp is invalid.
+  EXPECT_EQ(tf.publishOdomToBase(odometry).code, ErrorCode::InvalidData);
+
+  // Empty/alias frame ids are invalid.
+  odometry.header.stamp.sec = 1;
+  odometry.header.frame_id.clear();
+  EXPECT_EQ(tf.publishOdomToBase(odometry).code, ErrorCode::InvalidData);
+  odometry.header.frame_id = "odom";
+  odometry.child_frame_id = "odom";
+  EXPECT_EQ(tf.publishOdomToBase(odometry).code, ErrorCode::InvalidData);
+  odometry.child_frame_id = "base_link";
+  EXPECT_FALSE(tf.hasPublishedOdomToBase());
+
+  // First valid message is broadcast.
+  ASSERT_TRUE(tf.publishOdomToBase(odometry).isOk());
+  EXPECT_TRUE(tf.hasPublishedOdomToBase());
+  EXPECT_EQ(tf.lastOdomToBaseTime().nanoseconds(), 1'000'000'000LL);
+
+  // Equal timestamp is not strictly increasing: dropped.
+  EXPECT_EQ(tf.publishOdomToBase(odometry).code, ErrorCode::InvalidData);
+  // Older timestamp is dropped.
+  odometry.header.stamp.sec = 0;
+  odometry.header.stamp.nanosec = 900'000'000U;
+  EXPECT_EQ(tf.publishOdomToBase(odometry).code, ErrorCode::InvalidData);
+  EXPECT_EQ(tf.lastOdomToBaseTime().nanoseconds(), 1'000'000'000LL);
+
+  // Newer timestamp is broadcast.
+  odometry.header.stamp.sec = 2;
+  odometry.header.stamp.nanosec = 0;
+  ASSERT_TRUE(tf.publishOdomToBase(odometry).isOk());
+  EXPECT_EQ(tf.lastOdomToBaseTime().seconds(), 2.0);
+
+  // After deactivate nothing is broadcast either.
+  ASSERT_TRUE(tf.deactivate().isOk());
+  EXPECT_EQ(tf.publishOdomToBase(odometry).code, ErrorCode::InvalidState);
 }
 
 }  // namespace

@@ -11,12 +11,14 @@ from launch.actions import TimerAction
 from launch.conditions import IfCondition
 from launch.event_handlers import OnProcessStart
 from launch.events import matches_action
+from launch.events import Shutdown as ShutdownEvent
 from launch.substitutions import LaunchConfiguration
 from launch.substitutions import PythonExpression
 from launch_ros.actions import LifecycleNode
 from launch_ros.actions import Node
 from launch_ros.event_handlers import OnStateTransition
 from launch_ros.events.lifecycle import ChangeState
+from launch_ros.parameter_descriptions import ParameterValue
 from lifecycle_msgs.msg import Transition
 
 
@@ -61,6 +63,18 @@ def generate_launch_description() -> LaunchDescription:
     output_dir = LaunchConfiguration("output_dir")
     autostart = LaunchConfiguration("autostart")
     rviz = LaunchConfiguration("rviz")
+    mode = LaunchConfiguration("mode")
+    lidar_topic = LaunchConfiguration("lidar_topic")
+    imu_topic = LaunchConfiguration("imu_topic")
+    lidar_type = LaunchConfiguration("lidar_type")
+    ordered_lidar_topic = LaunchConfiguration("ordered_lidar_topic")
+    lidar_reorder_window_ms = LaunchConfiguration("lidar_reorder_window_ms")
+    lidar_ordering_queue_depth = LaunchConfiguration("lidar_ordering_queue_depth")
+    lidar_ordering_enabled = LaunchConfiguration("lidar_ordering_enabled")
+    loop_max_fitness = LaunchConfiguration("loop_max_fitness")
+    loop_min_overlap = LaunchConfiguration("loop_min_overlap")
+    plugin_deadline_ms = LaunchConfiguration("plugin_deadline_ms")
+    shutdown_on_cleanup = LaunchConfiguration("shutdown_on_cleanup")
 
     arguments = [
         DeclareLaunchArgument("use_sim_time", default_value="false"),
@@ -71,6 +85,20 @@ def generate_launch_description() -> LaunchDescription:
         ),
         DeclareLaunchArgument("autostart", default_value="true"),
         DeclareLaunchArgument("rviz", default_value="true"),
+        DeclareLaunchArgument("mode", default_value="mapping"),
+        DeclareLaunchArgument("lidar_topic", default_value="/livox/lidar"),
+        DeclareLaunchArgument("imu_topic", default_value="/livox/imu"),
+        DeclareLaunchArgument("lidar_type", default_value="1"),
+        DeclareLaunchArgument(
+            "ordered_lidar_topic", default_value="/zkyd_mola/lidar_ordered"
+        ),
+        DeclareLaunchArgument("lidar_reorder_window_ms", default_value="0.0"),
+        DeclareLaunchArgument("lidar_ordering_queue_depth", default_value="100"),
+        DeclareLaunchArgument("lidar_ordering_enabled", default_value="false"),
+        DeclareLaunchArgument("loop_max_fitness", default_value="0.35"),
+        DeclareLaunchArgument("loop_min_overlap", default_value="0.30"),
+        DeclareLaunchArgument("plugin_deadline_ms", default_value="1000"),
+        DeclareLaunchArgument("shutdown_on_cleanup", default_value="false"),
     ]
     for prefix in ("lidar", "imu"):
         for axis in ("x", "y", "z", "roll", "pitch", "yaw"):
@@ -84,9 +112,43 @@ def generate_launch_description() -> LaunchDescription:
         name="fastlio2",
         parameters=[
             str(share / "config" / "fastlio2_mid360.yaml"),
-            {"use_sim_time": use_sim_time},
+            {
+                "use_sim_time": use_sim_time,
+                "common.lid_topic": PythonExpression(
+                    [
+                        "'",
+                        ordered_lidar_topic,
+                        "' if '",
+                        lidar_ordering_enabled,
+                        "' == 'true' else '",
+                        lidar_topic,
+                        "'",
+                    ]
+                ),
+                "common.imu_topic": imu_topic,
+                "preprocess.lidar_type": ParameterValue(lidar_type, value_type=int),
+            },
         ],
         output="screen",
+    )
+    lidar_ordering = Node(
+        package="fastlio2_adapter",
+        executable="lidar_ordering_node",
+        name="lidar_ordering",
+        parameters=[
+            {
+                "input_topic": lidar_topic,
+                "output_topic": ordered_lidar_topic,
+                "reorder_window_ms": ParameterValue(
+                    lidar_reorder_window_ms, value_type=float
+                ),
+                "queue_depth": ParameterValue(
+                    lidar_ordering_queue_depth, value_type=int
+                ),
+            }
+        ],
+        output="screen",
+        condition=IfCondition(lidar_ordering_enabled),
     )
     slam = LifecycleNode(
         package="slam_node",
@@ -97,6 +159,16 @@ def generate_launch_description() -> LaunchDescription:
             str(share / "config" / "slam_mapping.yaml"),
             {
                 "use_sim_time": use_sim_time,
+                "mode": mode,
+                "plugin_deadline_ms": ParameterValue(
+                    plugin_deadline_ms, value_type=int
+                ),
+                "loop_max_fitness": ParameterValue(
+                    loop_max_fitness, value_type=float
+                ),
+                "loop_min_overlap": ParameterValue(
+                    loop_min_overlap, value_type=float
+                ),
                 "session.output_dir": output_dir,
             },
         ],
@@ -132,6 +204,16 @@ def generate_launch_description() -> LaunchDescription:
             ],
         )
     )
+    shutdown_after_cleanup = RegisterEventHandler(
+        OnStateTransition(
+            target_lifecycle_node=slam,
+            start_state="cleaningup",
+            goal_state="unconfigured",
+            entities=[EmitEvent(event=ShutdownEvent(reason="cleanup requested"))],
+            handle_once=True,
+        ),
+        condition=IfCondition(shutdown_on_cleanup),
+    )
 
     bag_play = ExecuteProcess(
         cmd=["ros2", "bag", "play", bag_path, "--clock"],
@@ -163,10 +245,12 @@ def generate_launch_description() -> LaunchDescription:
         + [
             _static_transform("base_to_lidar_static_tf", "lidar_link", "lidar"),
             _static_transform("base_to_imu_static_tf", "imu_link", "imu"),
+            lidar_ordering,
             fastlio,
             slam,
             configure_after_start,
             activate_when_inactive,
+            shutdown_after_cleanup,
             start_bag_when_active,
             rviz_node,
         ]

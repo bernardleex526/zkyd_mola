@@ -1,0 +1,27 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>provider_source</name>
+  <version>0.1.0</version>
+  <description>Remote provider V1 frame/status stream adapter feeding LocalMapFrame for zkyd_mola.</description>
+  <maintainer email="zkyd@example.com">zkyd</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>builtin_interfaces</depend>
+  <depend>geometry_msgs</depend>
+  <depend>lifecycle_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>pluginlib</depend>
+  <depend>rclcpp</depend>
+  <depend>rclcpp_lifecycle</depend>
+  <depend>sensor_msgs</depend>
+  <depend>slam_core_api</depend>
+  <depend>slam_interfaces</depend>
+  <depend>slam_ros_api</depend>
+  <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>slam_plugin_loader</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

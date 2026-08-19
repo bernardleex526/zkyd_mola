@@ -1,0 +1,15 @@
+robot:
+  id: generic_diff
+  namespace: ""
+  frames: {map: map, odom: odom, base: base_link, lidar: lidar_link, imu: imu_link}
+  kinematics: {type: differential}
+  footprint: {type: circle, radius: 0.30}
+  limits:
+    max_linear_velocity: 0.8
+    max_angular_velocity: 1.2
+    max_linear_acceleration: 1.0
+    max_angular_acceleration: 2.0
+  sensors:
+    lidar: {available: true, frame: lidar_link, parent_frame: base_link, extrinsics: [0, 0, 0, 0, 0, 0], type: lidar_3d, topic: /livox/lidar}
+    imu: {available: true, frame: imu_link, parent_frame: base_link, extrinsics: [0, 0, 0, 0, 0, 0], type: imu, topic: /livox/imu}
+  compute: {cpu_threads: 4, memory_limit_mb: 4096, gpu_available: false}

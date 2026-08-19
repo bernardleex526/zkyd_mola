@@ -1,0 +1,15 @@
+robot:
+  id: generic_omni
+  namespace: ""
+  frames: {map: map, odom: odom, base: base_link, lidar: lidar_link, imu: imu_link}
+  kinematics: {type: omnidirectional}
+  footprint: {type: circle, radius: 0.32}
+  limits:
+    max_linear_velocity: 0.7
+    max_angular_velocity: 1.4
+    max_linear_acceleration: 0.8
+    max_angular_acceleration: 2.0
+  sensors:
+    lidar: {available: true, frame: lidar_link, parent_frame: base_link, extrinsics: [0, 0, 0, 0, 0, 0], type: lidar_2d, topic: /scan}
+    imu: {available: true, frame: imu_link, parent_frame: base_link, extrinsics: [0, 0, 0, 0, 0, 0], type: imu, topic: /imu}
+  compute: {cpu_threads: 4, memory_limit_mb: 4096, gpu_available: false}

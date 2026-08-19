@@ -192,7 +192,7 @@ class TestLifecycleContract(unittest.TestCase):
             "plugins.backend.type", "zkyd_mola_test/DoesNotExist"
         )
         self.assertFalse(rejected.successful)
-        self.assertIn("deactivate", rejected.reason)
+        self.assertIn("cleanup", rejected.reason)
 
         for _ in range(2):
             self._transition(transition.TRANSITION_DEACTIVATE)
