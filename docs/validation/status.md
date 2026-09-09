@@ -23,6 +23,8 @@
 - Core API 升为 2，所有 22 个包重编译；旧版 manifest 拒绝加载，ROS ProviderFrameV1 消息结构保持不变。source 显式配置 observation_origin_in_cloud，FAST-LIO 绑定 IMU←lidar；聚合点云默认不清空。
 - 地图快照保留同一优化 revision 的不可变观测批次；DDA 用连续坐标遍历栅格，障碍优先并阻止穿透。变换溢出保留旧快照，栅格大小有分配上限。ROS 进程测试验证非零外参下的预期 free/unknown 单元。
 
+- 完成公开 FAST-LIO Avia 示例真实回放，检查器通过且自然关闭退出码 0；但轨迹可视化暴露 PGO 变形，发现里程计单位信息矩阵与回环权重不一致，最终建图验收仍未通过。见 [真实回放记录](real-bag-replay.md)。
+
 ## 当前证据与限制
 
 - WSL 的 /tmp 曾在中断后清理。本轮从固定提交 02ba039 与保留的修复脚本恢复，重新构建 22 个 ROS 包，工作区改为 /var/tmp/codex-slam-audit-20260908，源代码另备份在 Windows outputs/fix-checkpoint.tar.gz。

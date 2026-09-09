@@ -104,6 +104,7 @@ def generate_launch_description() -> LaunchDescription:
 
     arguments = [
         DeclareLaunchArgument("use_sim_time", default_value="false"),
+        DeclareLaunchArgument("fastlio_params", default_value=str(share / "config" / "fastlio2_mid360.yaml")),
         DeclareLaunchArgument("bag_path", default_value=""),
         DeclareLaunchArgument(
             "output_dir",
@@ -138,7 +139,7 @@ def generate_launch_description() -> LaunchDescription:
         executable="fastlio_mapping",
         name="fastlio2",
         parameters=[
-            str(share / "config" / "fastlio2_mid360.yaml"),
+            LaunchConfiguration("fastlio_params"),
             {
                 "use_sim_time": use_sim_time,
                 "common.lid_topic": PythonExpression(
@@ -153,6 +154,9 @@ def generate_launch_description() -> LaunchDescription:
                     ]
                 ),
                 "common.imu_topic": imu_topic,
+                "pcd_save.pcd_save_en": False,
+                "publish.scan_bodyframe_pub_en": True,
+                "publish.scan_publish_en": True,
                 "mapping.extrinsic_est_en": False,
                 "mapping.extrinsic_T": ParameterValue(LaunchConfiguration("calibration_imu_lidar_translation")),
                 "mapping.extrinsic_R": ParameterValue(LaunchConfiguration("calibration_imu_lidar_rotation")),

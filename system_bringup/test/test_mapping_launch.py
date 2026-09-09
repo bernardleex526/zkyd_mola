@@ -68,6 +68,7 @@ def test_mapping_launch_exposes_operator_contract_and_process_graph() -> None:
     }
     assert {
         "use_sim_time",
+        "fastlio_params",
         "bag_path",
         "output_dir",
         "autostart",
@@ -184,7 +185,14 @@ def call_service(probe, service_type, name: str, request):
     os.environ.get("ZKYD_MOLA_RUN_LAUNCH_TESTS") != "1",
     reason="requires the built ROS workspace",
 )
-def test_mapping_launch_starts_real_stack_and_shuts_down_cleanly() -> None:
+def test_mapping_launch_starts_real_stack_and_shuts_down_cleanly(tmp_path) -> None:
+    preset = yaml.safe_load((source_root() / "system_bringup/config/fastlio2_mid360.yaml").read_text())
+    parameters = preset["/**"]["ros__parameters"]
+    parameters["publish"]["scan_publish_en"] = False
+    parameters["publish"]["scan_bodyframe_pub_en"] = False
+    parameters["pcd_save"]["pcd_save_en"] = True
+    alternate = tmp_path / "alternate.yaml"
+    alternate.write_text(yaml.safe_dump(preset))
     command = [
         "ros2",
         "launch",
@@ -193,6 +201,7 @@ def test_mapping_launch_starts_real_stack_and_shuts_down_cleanly() -> None:
         "use_sim_time:=false",
         "autostart:=true",
         "rviz:=false",
+        f"fastlio_params:={alternate}",
     ]
     process = subprocess.Popen(
         command,
@@ -256,6 +265,7 @@ def test_mapping_launch_starts_real_stack_and_shuts_down_cleanly() -> None:
         "common.lid_topic",
             "common.imu_topic",
             "publish.scan_bodyframe_pub_en",
+            "publish.scan_publish_en",
             "pcd_save.pcd_save_en",
         ]
         parameter_response = call_service(
@@ -269,6 +279,7 @@ def test_mapping_launch_starts_real_stack_and_shuts_down_cleanly() -> None:
         ] == [
             "/livox/lidar",
             "/livox/imu",
+            True,
             True,
             False,
         ]
