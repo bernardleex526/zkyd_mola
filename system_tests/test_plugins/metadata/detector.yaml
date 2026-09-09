@@ -1,6 +1,6 @@
 class_id: zkyd_mola_test/TestDetector
 base_class: zkyd::LoopDetectorPlugin
-api_version: 1
+api_version: 2
 capabilities: [loop_candidates]
 parameters:
   marker:

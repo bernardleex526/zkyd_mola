@@ -8,6 +8,8 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -58,6 +60,8 @@ struct LocalMapFrame {
   std::string cloud_frame;
   Pose3D T_odom_base;
   PointCloud local_cloud;
+  // Present only for single-scan returns; expressed in cloud_frame.
+  std::optional<Eigen::Vector3d> observation_origin;
   Matrix6d odom_covariance = Matrix6d::Identity();
   double quality = 1.0;
 };
@@ -78,10 +82,17 @@ struct TrajectoryRevision {
   std::map<KeyframeId, Pose3D> T_map_base_by_keyframe;
 };
 
+struct ScanObservation {
+  Eigen::Vector3d origin = Eigen::Vector3d::Zero();
+  PointCloud returns;
+};
+
 struct MapRevision {
   RevisionId revision_id = 0;
   std::string frame_id = "map";
   PointCloud points;
+  // Immutable map-frame observations from the same optimized trajectory revision.
+  std::shared_ptr<const std::vector<ScanObservation>> observations;
 };
 
 struct OccupancyGrid2D {

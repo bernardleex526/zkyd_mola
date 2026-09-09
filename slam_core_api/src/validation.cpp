@@ -77,6 +77,9 @@ Status validateInformation(const Matrix6d& information) {
 }
 
 Status validateLocalMapFrame(const LocalMapFrame& frame) {
+  if (frame.observation_origin && !frame.observation_origin->allFinite()) {
+    return invalid("validateLocalMapFrame", "observation origin is not finite");
+  }
   if (frame.timestamp_ns < 0) {
     return invalid("validateLocalMapFrame", "timestamp is negative");
   }

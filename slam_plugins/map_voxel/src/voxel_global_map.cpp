@@ -5,6 +5,7 @@
 #endif
 
 #include <cmath>
+#include <limits>
 #include <mutex>
 #include <set>
 #include <string>
@@ -154,6 +155,7 @@ Result<MapRevision> VoxelGlobalMap::rebuild(
   }
 
   PointCloud build_buffer;
+  auto observations = std::make_shared<std::vector<ScanObservation>>();
   std::set<KeyframeId> frame_ids;
   for (const LocalMapFrame& frame : frames) {
     if (const Status status = validateLocalMapFrame(frame); !status.isOk()) {
@@ -182,19 +184,37 @@ Result<MapRevision> VoxelGlobalMap::rebuild(
         (frame.cloud_frame == frame.base_frame
              ? Eigen::Isometry3d::Identity()
              : extrinsic.toIsometry());
+    ScanObservation* observation = nullptr;
+    if (frame.observation_origin) {
+      observations->emplace_back();
+      observation = &observations->back();
+      observation->origin = T_map_cloud * *frame.observation_origin;
+      if (!observation->origin.allFinite()) {
+        return Result<MapRevision>::failure(error(
+            ErrorCode::InvalidData, "rebuild", "transformed observation origin overflow"));
+      }
+      observation->returns.points.reserve(frame.local_cloud.points.size());
+    }
     for (const PointXYZI& point : frame.local_cloud.points) {
       const Eigen::Vector3d transformed =
           T_map_cloud * Eigen::Vector3d(point.x, point.y, point.z);
+      if (!transformed.allFinite() ||
+          transformed.cwiseAbs().maxCoeff() > std::numeric_limits<float>::max()) {
+        return Result<MapRevision>::failure(error(
+            ErrorCode::InvalidData, "rebuild", "transformed return exceeds float32 coordinates"));
+      }
       build_buffer.points.push_back(
           {static_cast<float>(transformed.x()),
            static_cast<float>(transformed.y()),
            static_cast<float>(transformed.z()), point.intensity});
+      if (observation) observation->returns.points.push_back(build_buffer.points.back());
     }
   }
 
   MapRevision built;
   built.revision_id = trajectory.revision_id;
   built.frame_id = impl_->map_frame_;
+  built.observations = std::move(observations);
   try {
     built.points = build_buffer.downsampleVoxel(leaf_size);
   } catch (const std::exception& exception) {

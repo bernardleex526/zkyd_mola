@@ -266,6 +266,7 @@ struct RemoteProviderSource::Impl {
   ProviderSessionGate gate;
   ProviderSessionConfig gate_config;
   Pose3D T_base_cloud;
+  std::optional<Eigen::Vector3d> observation_origin;
   std::string frame_topic = "/slam_provider/frame_v1";
   std::string status_topic = "/slam_provider/runtime_status_v1";
   std::string odometry_topic = "/slam_provider/odometry";
@@ -316,6 +317,7 @@ struct RemoteProviderSource::Impl {
     if (module_health.state != HealthState::Healthy) {
       module_health = ModuleHealth{};
     }
+    converted.value->observation_origin = observation_origin;
     callback(std::move(*converted.value));
   }
 
@@ -501,6 +503,12 @@ Status RemoteProviderSource::configure(const ParameterMap& parameters) {
   if (!extrinsic_status.isOk()) return extrinsic_status;
   const auto parsed = parseRigidTransform(extrinsic, "t_base_cloud");
   if (!parsed.ok()) return parsed.status;
+  std::vector<double> origin_values;
+  const auto origin_status = readOptional(parameters, "observation_origin_in_cloud", origin_values);
+  if (!origin_status.isOk()) return origin_status;
+  const auto origin = parseObservationOrigin(origin_values);
+  if (!origin.ok()) return origin.status;
+  impl_->observation_origin = *origin.value;
   impl_->T_base_cloud = *parsed.value;
   impl_->gate_config = std::move(gate_candidate);
   impl_->frame_topic = topicUnderNamespace(provider_namespace, "frame_v1");

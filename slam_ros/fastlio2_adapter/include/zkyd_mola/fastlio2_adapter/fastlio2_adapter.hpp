@@ -33,6 +33,7 @@ struct AdapterConfig {
   TimestampNs keyframe_max_interval_ns = 1'000'000'000;
   // Static base <- incoming odometry child (FAST-LIO body/IMU).
   Pose3D T_base_body;
+  std::optional<Eigen::Vector3d> observation_origin;
   // Static base <- incoming point cloud. Applied once by the SLAM host.
   Pose3D T_base_cloud;
 };

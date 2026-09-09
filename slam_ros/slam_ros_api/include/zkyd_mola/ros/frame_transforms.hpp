@@ -23,4 +23,18 @@ inline Result<Pose3D> parseRigidTransform(const std::vector<double>& values,
   }
   return Result<Pose3D>::success(pose);
 }
+// Empty means that this cloud is not certified as a single-scan return set.
+inline Result<std::optional<Eigen::Vector3d>> parseObservationOrigin(
+    const std::vector<double>& values) {
+  using Origin = std::optional<Eigen::Vector3d>;
+  if (values.empty()) return Result<Origin>::success(std::nullopt);
+  if (values.size() == 3U) {
+    Eigen::Vector3d origin(values[0], values[1], values[2]);
+    if (origin.allFinite()) return Result<Origin>::success(origin);
+  }
+  return Result<Origin>::failure(Status::error(
+      ErrorCode::InvalidConfig, "source", "configure",
+      "observation_origin_in_cloud must be empty or three finite coordinates"));
+}
+
 }  // namespace zkyd

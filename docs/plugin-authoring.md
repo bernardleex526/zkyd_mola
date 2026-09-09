@@ -57,7 +57,7 @@ install(FILES plugin_description.yaml DESTINATION share/${PROJECT_NAME})
 ```yaml
 class_id: zkyd_mola/MyBackend
 base_class: zkyd::BackendPlugin
-api_version: 1
+api_version: 2
 capabilities: [pose_graph]
 parameters:
   max_iterations:
@@ -116,3 +116,36 @@ PluginSetLoader / ClassLoader
 - 有错误 base、错误 API、缺少 XML、无效参数等失败测试，且失败发生在 activate 之前。
 - 两套配置通过“销毁后重建”证明 class ID、实例名和参数行为确实切换。
 - 在缺少该插件重依赖时，core、Engine 和其他插件仍可构建及测试。
+
+
+## Core API 2: scan observations
+
+Core API 2 changes the C++ layout of `LocalMapFrame` and `MapRevision`.
+Rebuild every core consumer and plugin; API 1 manifests/objects must be rejected.
+The frozen ROS ProviderFrameV1 wire layout is unchanged.
+
+`LocalMapFrame.observation_origin`, when present, declares that `local_cloud`
+contains returns from a single scan, with a common origin in `cloud_frame`.
+Leave it absent for aggregated local maps, unknown calibration, or sources that
+cannot make this guarantee. It is a per-scan approximation for deskewed scans,
+not a replacement for per-point motion compensation or multiple sensor origins.
+The source parameter `observation_origin_in_cloud` is empty by default; three
+finite coordinates opt in. FAST-LIO launch configurations bind IMU←lidar
+translation because its published body cloud is expressed in the IMU frame.
+
+The host transforms the origin alongside the cloud into base. VoxelGlobalMap
+transforms both using the optimized keyframe pose and attaches immutable
+`ScanObservation` batches to that same map revision. Copies of a revision share
+these observation batches. A custom global-map plugin may omit observations;
+projection then produces occupied/unknown cells without inferring free space.
+Observation geometry is runtime data; the existing archive persists the derived
+occupancy grid. Loading a point-only archive cannot recover scan origins.
+
+HeightFilteredProjection initializes unknown cells, inserts occupied returns,
+then traverses continuous rays through grid boundaries. Occupied cells stop rays
+and cannot be cleared by another return. Only origins and returns within the
+configured map-frame height band clear cells; this is a flat-world 2D slice,
+not a full 3D traversability guarantee. Ground/obstacle band selection must match
+the robot/map reference. The default grid allocation limit is 16 million cells
+(`max_grid_cells`, at most 100 million). Invalid transformed geometry is rejected
+before replacing the previous valid map snapshot.

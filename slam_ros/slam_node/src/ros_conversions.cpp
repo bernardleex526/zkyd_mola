@@ -33,6 +33,14 @@ Status transformCloudToBase(LocalMapFrame& frame, const Pose3D& T_base_cloud) {
     point.y = static_cast<float>(converted.y());
     point.z = static_cast<float>(converted.z());
   }
+  if (frame.observation_origin) {
+    const Eigen::Vector3d origin = transform * *frame.observation_origin;
+    if (!origin.allFinite()) {
+      return Status::error(ErrorCode::InvalidData, "slam_node", "transformCloudToBase",
+                           "observation origin is not finite");
+    }
+    frame.observation_origin = origin;
+  }
   frame.cloud_frame = frame.base_frame;
   return Status::okStatus();
 }

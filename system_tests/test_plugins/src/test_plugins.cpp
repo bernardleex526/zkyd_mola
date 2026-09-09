@@ -242,7 +242,7 @@ class TestBackend : public BackendPlugin {
 
 class BadApiBackend final : public TestBackend {
  public:
-  std::uint32_t apiVersion() const override { return 2; }
+  std::uint32_t apiVersion() const override { return kPluginApiVersion + 1; }
 };
 
 class TestGlobalMap final : public GlobalMapPlugin {

@@ -13,7 +13,7 @@ import pytest
 import rclpy
 from lifecycle_msgs.msg import State, Transition
 from lifecycle_msgs.srv import ChangeState, GetState
-from nav_msgs.msg import Odometry
+from nav_msgs.msg import Odometry, OccupancyGrid
 from sensor_msgs.msg import PointCloud2, PointField
 from sensor_msgs_py import point_cloud2
 from std_msgs.msg import Header
@@ -30,6 +30,7 @@ def generate_test_description():
                    "output.base_frame":"robot_base","output.cloud_frame":"robot_imu"})
     params=_slam_parameters(root)
     params.update({"plugins.source.params.t_base_cloud":extrinsic,
+                   "plugins.source.params.observation_origin_in_cloud":[.5,.5,.5],
                    "frames.map":"world","frames.odom":"wheel_odom","frames.base":"robot_base",
                    "frames.lidar":"robot_lidar","frames.imu":"robot_imu",
                    "plugins.global_map.params.map_frame":"world"})
@@ -84,12 +85,13 @@ class TestExtrinsicGeometry(unittest.TestCase):
                                      lambda m: received.update(odometry=m),qos_profile_sensor_data)
             qos=QoSProfile(depth=1,durability=DurabilityPolicy.TRANSIENT_LOCAL)
             node.create_subscription(PointCloud2,"/slam/map_points",lambda m: received.update(cloud=m),qos)
+            node.create_subscription(OccupancyGrid,"/map",lambda m: received.update(grid=m),qos)
             odom_pub=node.create_publisher(Odometry,"/tf_authority/odometry",10)
             cloud_pub=node.create_publisher(PointCloud2,"/tf_authority/cloud",10)
             fields=[PointField(name=n,offset=i*4,datatype=PointField.FLOAT32,count=1)
                     for i,n in enumerate(["x","y","z","intensity"])]
             deadline=time.monotonic()+15
-            while time.monotonic()<deadline and not ("odometry" in received and "cloud" in received):
+            while time.monotonic()<deadline and not ("odometry" in received and "cloud" in received and "grid" in received):
                 stamp=node.get_clock().now().to_msg()
                 odom=Odometry();odom.header=Header(stamp=stamp,frame_id="camera_init")
                 odom.child_frame_id="body";odom.pose.pose.position.x=10.
@@ -110,6 +112,17 @@ class TestExtrinsicGeometry(unittest.TestCase):
             self.assertEqual(cloud.header.frame_id,"world")
             points=list(point_cloud2.read_points(cloud,field_names=("x","y","z"),skip_nans=True))
             self.assertTrue(any(sum((float(p[i])-v)**2 for i,v in enumerate((8.,1.,1.)))<1e-6 for p in points),points)
+            self.assertIn("grid", received)
+            grid = received["grid"]
+            self.assertEqual(grid.header.frame_id, "world")
+            def cell(x, y):
+                ix = math.floor((x - grid.info.origin.position.x) / grid.info.resolution)
+                iy = math.floor((y - grid.info.origin.position.y) / grid.info.resolution)
+                self.assertTrue(0 <= ix < grid.info.width and 0 <= iy < grid.info.height)
+                return grid.data[iy * grid.info.width + ix]
+            # (.5,.5,.5) in the IMU cloud becomes (9.5,.5,.5) in world.
+            self.assertEqual(cell(9.5, .5), 0)
+            self.assertEqual(cell(8., 2.5), -1)
             transition("/slam_node",Transition.TRANSITION_DEACTIVATE,State.PRIMARY_STATE_INACTIVE)
             transition("/slam_node",Transition.TRANSITION_CLEANUP,State.PRIMARY_STATE_UNCONFIGURED)
             transition(provider,Transition.TRANSITION_DEACTIVATE,State.PRIMARY_STATE_INACTIVE)

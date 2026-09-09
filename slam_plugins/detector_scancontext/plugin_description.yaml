@@ -1,6 +1,6 @@
 class_id: zkyd_mola/ScanContextDetector
 base_class: zkyd::LoopDetectorPlugin
-api_version: 1
+api_version: 2
 capabilities: [loop_candidates, yaw_invariant_descriptor]
 parameters:
   rings:

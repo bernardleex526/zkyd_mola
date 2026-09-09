@@ -204,6 +204,7 @@ def generate_launch_description() -> LaunchDescription:
                 "plugins.source.params.t_base_body": ParameterValue(LaunchConfiguration("calibration_base_body")),
                 "plugins.source.params.t_base_cloud": ParameterValue(LaunchConfiguration("calibration_base_body")),
                 "plugins.source.params.cloud_frame": "imu_link",
+                "plugins.source.params.observation_origin_in_cloud": ParameterValue(LaunchConfiguration("calibration_imu_lidar_translation")),
             },
         ],
         output="screen",

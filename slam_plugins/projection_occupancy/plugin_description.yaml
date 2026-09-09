@@ -1,7 +1,7 @@
 class_id: zkyd_mola/HeightFilteredProjection
 base_class: zkyd::MapProjectionPlugin
-api_version: 1
-capabilities: [occupancy, height_filter]
+api_version: 2
+capabilities: [occupancy, height_filter, observation_raycast]
 parameters:
   resolution_m:
     type: double
@@ -22,3 +22,9 @@ parameters:
     default: 100
     minimum: 1
     maximum: 100
+  max_grid_cells:
+    type: int64
+    required: false
+    default: 16000000
+    minimum: 1
+    maximum: 100000000

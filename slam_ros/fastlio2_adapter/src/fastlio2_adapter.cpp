@@ -341,6 +341,7 @@ struct FastLio2Pipeline::Impl {
     frame.cloud_frame = config.cloud_frame;
     frame.T_odom_base = estimate.T_odom_base;
     frame.local_cloud = std::move(local_cloud);
+    frame.observation_origin = config.observation_origin;
     frame.odom_covariance = estimate.covariance;
     frame.quality = estimate.quality;
     if (const Status status = validateLocalMapFrame(frame); !status.isOk()) {
@@ -359,6 +360,9 @@ FastLio2Pipeline::FastLio2Pipeline() : impl_(std::make_unique<Impl>()) {}
 FastLio2Pipeline::~FastLio2Pipeline() = default;
 
 Status FastLio2Pipeline::configure(const AdapterConfig& config) {
+  if (config.observation_origin && !config.observation_origin->allFinite()) {
+    return adapterError(ErrorCode::InvalidConfig, "configure", "observation origin is not finite");
+  }
   if (config.odometry_topic.empty() || config.local_cloud_topic.empty() ||
       config.input_odom_frame.empty() || config.input_base_frame.empty() ||
       config.input_cloud_frame.empty() || config.odom_frame.empty() ||
@@ -673,6 +677,12 @@ Status FastLio2Adapter::configure(const ParameterMap& parameters) {
   std::int64_t message_timeout_ms = candidate.message_timeout_ns / 1'000'000;
   std::int64_t queue_capacity =
       static_cast<std::int64_t>(candidate.queue_capacity);
+  std::vector<double> origin_values;
+  const auto origin_status = readOptional(parameters, "observation_origin_in_cloud", origin_values);
+  if (!origin_status.isOk()) return origin_status;
+  const auto origin = parseObservationOrigin(origin_values);
+  if (!origin.ok()) return origin.status;
+  candidate.observation_origin = *origin.value;
   std::int64_t keyframe_interval_ms =
       candidate.keyframe_max_interval_ns / 1'000'000;
   for (const auto& status :

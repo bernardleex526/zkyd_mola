@@ -134,3 +134,19 @@ TEST(SourceCloudExtrinsics, NormalizesBeforeSubmapAndGlobalMapConsumers) {
   EXPECT_DOUBLE_EQ(input.T_odom_base.t.x(), 9.0);
 }
 }
+
+
+TEST(SourceCloudExtrinsics, TransformsObservationOriginWithCloud) {
+  zkyd::LocalMapFrame frame;
+  frame.base_frame = "base";
+  frame.cloud_frame = "sensor";
+  frame.observation_origin = Eigen::Vector3d(.5, .5, .5);
+  zkyd::Pose3D extrinsic;
+  extrinsic.t = Eigen::Vector3d(1., 0., 0.);
+  extrinsic.q = Eigen::Quaterniond(Eigen::AngleAxisd(1.5707963267948966, Eigen::Vector3d::UnitZ()));
+  ASSERT_TRUE(zkyd::slam_node::transformCloudToBase(frame, extrinsic).isOk());
+  ASSERT_TRUE(frame.observation_origin);
+  EXPECT_NEAR(frame.observation_origin->x(), .5, 1e-9);
+  EXPECT_NEAR(frame.observation_origin->y(), .5, 1e-9);
+  EXPECT_NEAR(frame.observation_origin->z(), .5, 1e-9);
+}
