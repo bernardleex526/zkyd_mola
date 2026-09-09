@@ -14,6 +14,7 @@ from launch_ros.events.lifecycle import ChangeState
 from launch_ros.parameter_descriptions import ParameterValue
 from lifecycle_msgs.msg import Transition
 from robot_profile.capability import validate_files
+from robot_profile.extrinsics import extrinsic_parameters
 
 
 def _share() -> Path:
@@ -56,6 +57,7 @@ def _frame_parameters(spec: dict, profile) -> dict:
         if role not in profile.frames:
             raise RuntimeError(f"unknown robot profile frame role: {role}")
         result[str(parameter_name)] = profile.frames[role]
+    result.update(extrinsic_parameters(spec, profile))
     return result
 
 
@@ -167,7 +169,10 @@ def _provider_actions(context, *args, **kwargs):
     slam_parameters = {
         "use_sim_time": use_sim_time,
         "mode": "mapping",
+        "plugins.global_map.params.map_frame": profile.frames["map"],
         "plugins.source.params.provider_namespace": namespace.strip("/"),
+        **{f"plugins.source.params.{name}": value for name, value in
+           _frame_parameters(provider_spec.get("source", {}), profile).items()},
         "plugin_deadline_ms": _typed(LaunchConfiguration("plugin_deadline_ms"), "int"),
         "loop_max_fitness": _typed(LaunchConfiguration("loop_max_fitness"), "float"),
         "loop_min_overlap": _typed(LaunchConfiguration("loop_min_overlap"), "float"),

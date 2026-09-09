@@ -133,6 +133,7 @@ def _actions(context):
     slam_parameters = {
         "use_sim_time": use_sim_time,
         "mode": "localization",
+        "plugins.global_map.params.map_frame": profile.frames["map"],
         "plugins.source.params.provider_namespace": namespace.strip("/"),
         **{f"frames.{role}": frame for role, frame in profile.frames.items()},
     }

@@ -1,3 +1,4 @@
+#include "zkyd_mola/ros/frame_transforms.hpp"
 #include "zkyd_mola/fastlio2_adapter/fastlio2_provider_node.hpp"
 
 #include <builtin_interfaces/msg/time.hpp>
@@ -601,6 +602,7 @@ FastLio2ProviderNode::FastLio2ProviderNode(const rclcpp::NodeOptions& options)
                        std::string{"camera_init"});
   declareUnlessPresent(*this, "input.base_frame", std::string{"body"});
   declareUnlessPresent(*this, "input.cloud_frame", std::string{"body"});
+  declareUnlessPresent(*this, "input.t_base_body", std::vector<double>{0,0,0,0,0,0,1});
   declareUnlessPresent(*this, "output.odom_frame", std::string{"odom"});
   declareUnlessPresent(*this, "output.base_frame",
                        std::string{"base_link"});
@@ -752,7 +754,11 @@ FastLio2ProviderNode::CallbackReturn FastLio2ProviderNode::on_configure(
           "output.queue_capacity must be within [2, 4]"));
     }
 
+    const auto body_extrinsic = parseRigidTransform(
+        get_parameter("input.t_base_body").as_double_array(), "input.t_base_body");
+    if (!body_extrinsic.ok()) return fail(body_extrinsic.status);
     AdapterConfig adapter;
+    adapter.T_base_body = *body_extrinsic.value;
     adapter.odometry_topic = input_odometry_topic;
     adapter.local_cloud_topic = input_cloud_topic;
     adapter.input_odom_frame = input_odom_frame;

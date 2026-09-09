@@ -643,9 +643,16 @@ SlamLifecycleNode::CallbackReturn SlamLifecycleNode::on_configure(
     status = validateCapabilities(configuration.value->mode,
                                   candidate_capabilities.capabilities);
   }
+  Pose3D candidate_source_to_base;
   if (status.isOk()) {
     status = invokeSource(source, "configure", [&source](auto& plugin) {
       return plugin.configure(source.parameters);
+    });
+  }
+  if (status.isOk()) {
+    status = invokeSource(source, "baseToCloud", [&candidate_source_to_base](auto& plugin) {
+      candidate_source_to_base = plugin.baseToCloud();
+      return validatePose(candidate_source_to_base);
     });
   }
   if (status.isOk()) {
@@ -658,6 +665,7 @@ SlamLifecycleNode::CallbackReturn SlamLifecycleNode::on_configure(
     return CallbackReturn::FAILURE;
   }
 
+  source_to_base_ = candidate_source_to_base;
   operating_mode_ = configuration.value->mode;
   frame_names_ = std::move(configuration.value->frames);
   capability_snapshot_ = std::move(candidate_capabilities);
@@ -883,6 +891,11 @@ SlamLifecycleNode::CallbackReturn SlamLifecycleNode::on_error(
 void SlamLifecycleNode::acceptFrame(LocalMapFrame frame) noexcept {
   if (!accepting_frames_.load(std::memory_order_acquire) || !engine_) return;
   try {
+    const Status transformed = transformCloudToBase(frame, source_to_base_);
+    if (!transformed.isOk()) {
+      logFailure(transformed, "source cloud transform");
+      return;
+    }
     const Status status = engine_->feed(frame);
     if (!status.isOk()) logFailure(status, "feed");
   } catch (const std::exception& exception) {

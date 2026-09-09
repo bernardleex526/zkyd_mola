@@ -157,6 +157,13 @@ if(BUILD_TESTING)
       "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/../../system_tests/ros"
   )
 
+  add_launch_test(
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../system_tests/ros/test_extrinsic_launch.py
+    TARGET test_extrinsic_launch TIMEOUT 90
+    ENV "ROS_DOMAIN_ID=67" "ZKYD_MOLA_SOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/../.."
+    APPEND_ENV "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/../../system_tests/ros"
+  )
+
   add_launch_test(test/test_lifecycle_launch.py
     TARGET test_lifecycle_launch
     TIMEOUT 90

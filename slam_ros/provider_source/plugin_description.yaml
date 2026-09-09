@@ -24,3 +24,7 @@ parameters:
     required: false
     default: 2000
     minimum: 1
+  t_base_cloud:
+    type: double_array
+    required: false
+    default: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]

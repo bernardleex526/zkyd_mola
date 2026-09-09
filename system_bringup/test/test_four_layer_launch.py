@@ -27,7 +27,7 @@ def test_provider_manifests_are_profile_frame_driven():
     assert fastlio["adapter"]["frame_bindings"] == {
         "output.odom_frame": "odom",
         "output.base_frame": "base",
-        "output.cloud_frame": "lidar",
+        "output.cloud_frame": "imu",
     }
     auxiliary = fastlio["auxiliary_nodes"]
     assert any(item["executable"] == "lidar_ordering_node" for item in auxiliary)

@@ -137,6 +137,7 @@ class SlamLifecycleNode final : public rclcpp_lifecycle::LifecycleNode {
   CapabilitySnapshot capability_snapshot_;
   OperatingMode operating_mode_ = OperatingMode::Mapping;
   FrameNames frame_names_;
+  Pose3D source_to_base_;
   std::chrono::milliseconds optimization_period_{1000};
   std::chrono::steady_clock::time_point last_optimization_;
   std::atomic<bool> accepting_frames_{false};

@@ -1,3 +1,4 @@
+#include <limits>
 #include "zkyd_mola/slam_node/ros_conversions.hpp"
 
 #include <algorithm>
@@ -14,6 +15,28 @@
 #include <visualization_msgs/msg/marker.hpp>
 
 namespace zkyd::slam_node {
+Status transformCloudToBase(LocalMapFrame& frame, const Pose3D& T_base_cloud) {
+  if (frame.base_frame.empty() || frame.cloud_frame.empty()) {
+    return Status::error(ErrorCode::InvalidData, "slam_node", "transformCloudToBase", "empty source/base frame");
+  }
+  if (const auto status = validatePose(T_base_cloud); !status.isOk()) return status;
+  if (const auto status = validatePointCloud(frame.local_cloud); !status.isOk()) return status;
+  const auto transform = T_base_cloud.toIsometry();
+  const double limit = std::numeric_limits<float>::max();
+  for (auto& point : frame.local_cloud.points) {
+    const Eigen::Vector3d converted = transform * Eigen::Vector3d(point.x, point.y, point.z);
+    if (!converted.allFinite() || converted.cwiseAbs().maxCoeff() > limit) {
+      return Status::error(ErrorCode::InvalidData, "slam_node", "transformCloudToBase",
+                           "transformed cloud exceeds finite float32 coordinates");
+    }
+    point.x = static_cast<float>(converted.x());
+    point.y = static_cast<float>(converted.y());
+    point.z = static_cast<float>(converted.z());
+  }
+  frame.cloud_frame = frame.base_frame;
+  return Status::okStatus();
+}
+
 namespace {
 
 Status conversionError(std::string message) {

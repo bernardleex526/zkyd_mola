@@ -1,6 +1,7 @@
 #include "zkyd_mola/fastlio2_adapter/fastlio2_adapter.hpp"
 
 #include <tf2_ros/transform_broadcaster.h>
+#include "zkyd_mola/ros/frame_transforms.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -26,6 +27,58 @@ Status adapterError(ErrorCode code, std::string operation,
                     std::string message) {
   return Status::error(code, "fastlio2_adapter", std::move(operation),
                        std::move(message));
+}
+
+Eigen::Matrix3d skew(const Eigen::Vector3d& value) {
+  Eigen::Matrix3d result;
+  result << 0, -value.z(), value.y(), value.z(), 0, -value.x(),
+            -value.y(), value.x(), 0;
+  return result;
+}
+
+void transformCovariance(const std::array<double, 36>& input,
+                         const Matrix6d& jacobian,
+                         std::array<double, 36>& output) {
+  using RosMatrix = Eigen::Matrix<double, 6, 6, Eigen::RowMajor>;
+  const Matrix6d converted = jacobian * Eigen::Map<const RosMatrix>(input.data()) * jacobian.transpose();
+  for (std::size_t row=0; row<6; ++row)
+    for (std::size_t col=0; col<6; ++col) output[row*6+col] = converted(row,col);
+}
+
+nav_msgs::msg::Odometry canonicalOdometry(const nav_msgs::msg::Odometry& input,
+                                         const Pose3D& input_pose,
+                                         const AdapterConfig& config) {
+  auto output = input;
+  output.header.frame_id = config.odom_frame;
+  output.child_frame_id = config.base_frame;
+  const auto base_in_body = config.T_base_body.toIsometry().inverse();
+  const auto pose = Pose3D::fromIsometry(input_pose.toIsometry() * base_in_body);
+  output.pose.pose.position.x = pose.t.x();
+  output.pose.pose.position.y = pose.t.y();
+  output.pose.pose.position.z = pose.t.z();
+  output.pose.pose.orientation.x = pose.q.x();
+  output.pose.pose.orientation.y = pose.q.y();
+  output.pose.pose.orientation.z = pose.q.z();
+  output.pose.pose.orientation.w = pose.q.w();
+  // ROS pose uncertainty uses fixed parent-frame axes. Moving the measured
+  // origin introduces position/rotation correlations through the lever arm.
+  Matrix6d pose_jacobian = Matrix6d::Identity();
+  pose_jacobian.block<3,3>(0,3) = -skew(input_pose.q * base_in_body.translation());
+  transformCovariance(input.pose.covariance, pose_jacobian, output.pose.covariance);
+
+  const auto rotation = config.T_base_body.q.toRotationMatrix();
+  Matrix6d twist_jacobian = Matrix6d::Zero();
+  twist_jacobian.block<3,3>(0,0) = rotation;
+  twist_jacobian.block<3,3>(0,3) = skew(config.T_base_body.t) * rotation;
+  twist_jacobian.block<3,3>(3,3) = rotation;
+  Eigen::Matrix<double,6,1> twist;
+  twist << input.twist.twist.linear.x, input.twist.twist.linear.y, input.twist.twist.linear.z,
+           input.twist.twist.angular.x, input.twist.twist.angular.y, input.twist.twist.angular.z;
+  twist = (twist_jacobian * twist).eval();
+  output.twist.twist.linear.x = twist[0]; output.twist.twist.linear.y = twist[1]; output.twist.twist.linear.z = twist[2];
+  output.twist.twist.angular.x = twist[3]; output.twist.twist.angular.y = twist[4]; output.twist.twist.angular.z = twist[5];
+  transformCovariance(input.twist.covariance, twist_jacobian, output.twist.covariance);
+  return output;
 }
 
 Result<TimestampNs> timestampFromRos(
@@ -329,6 +382,9 @@ Status FastLio2Pipeline::configure(const AdapterConfig& config) {
     return adapterError(ErrorCode::InvalidConfig, "configure",
                         "T_base_cloud is invalid: " + status.message);
   }
+  if (const auto status = validatePose(config.T_base_body); !status.isOk()) {
+    return adapterError(ErrorCode::InvalidConfig, "configure", "T_base_body is invalid: " + status.message);
+  }
   impl_->config = config;
   impl_->configured = true;
   reset();
@@ -379,6 +435,21 @@ Result<PipelineUpdate> FastLio2Pipeline::addOdometry(
                                                      : pose.status);
   }
 
+  auto canonical = canonicalOdometry(message, *pose.value, impl_->config);
+  pose = poseFromRos(canonical.pose.pose);
+  covariance = convertRosCovariance(canonical.pose.covariance);
+  const auto& velocity = canonical.twist.twist;
+  const bool valid_twist = std::isfinite(velocity.linear.x) && std::isfinite(velocity.linear.y) &&
+      std::isfinite(velocity.linear.z) && std::isfinite(velocity.angular.x) &&
+      std::isfinite(velocity.angular.y) && std::isfinite(velocity.angular.z) &&
+      std::all_of(canonical.twist.covariance.begin(), canonical.twist.covariance.end(),
+                  [](double value) { return std::isfinite(value); });
+  if (!pose.ok() || !covariance.ok() || !valid_twist) {
+    ++impl_->metrics.invalid_messages;
+    return Result<PipelineUpdate>::failure(adapterError(
+        ErrorCode::InvalidData, "addOdometry", "invalid transformed odometry/covariance"));
+  }
+
   OdometryEstimate estimate;
   estimate.timestamp_ns = *timestamp.value;
   estimate.odom_frame = impl_->config.odom_frame;
@@ -390,12 +461,7 @@ Result<PipelineUpdate> FastLio2Pipeline::addOdometry(
 
   PipelineUpdate update;
   if (!impl_->latest_tf || estimate.timestamp_ns > *impl_->latest_tf) {
-    nav_msgs::msg::Odometry odometry;
-    odometry.header.stamp = message.header.stamp;
-    odometry.header.frame_id = impl_->config.odom_frame;
-    odometry.child_frame_id = impl_->config.base_frame;
-    odometry.pose = message.pose;
-    update.canonical_odometry = std::move(odometry);
+    update.canonical_odometry = std::move(canonical);
     impl_->latest_tf = estimate.timestamp_ns;
   } else {
     ++impl_->metrics.late_tf_suppressed;
@@ -640,19 +706,15 @@ Status FastLio2Adapter::configure(const ParameterMap& parameters) {
     return status;
   }
 
-  std::vector<double> extrinsic{0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0};
-  if (Status status = readOptional(parameters, "t_base_cloud", extrinsic);
-      !status.isOk()) {
-    return status;
+  for (auto binding : {std::pair{"t_base_cloud", &candidate.T_base_cloud},
+                       std::pair{"t_base_body", &candidate.T_base_body}}) {
+    std::vector<double> values{0,0,0,0,0,0,1};
+    const auto status = readOptional(parameters, binding.first, values);
+    if (!status.isOk()) return status;
+    const auto parsed = parseRigidTransform(values, binding.first);
+    if (!parsed.ok()) return parsed.status;
+    *binding.second = *parsed.value;
   }
-  if (extrinsic.size() != 7U) {
-    return adapterError(ErrorCode::InvalidConfig, "configure",
-                        "t_base_cloud must contain x y z qx qy qz qw");
-  }
-  candidate.T_base_cloud.t =
-      Eigen::Vector3d(extrinsic[0], extrinsic[1], extrinsic[2]);
-  candidate.T_base_cloud.q = Eigen::Quaterniond(extrinsic[6], extrinsic[3],
-                                                extrinsic[4], extrinsic[5]);
 
   if (Status status = impl_->pipeline.configure(candidate); !status.isOk()) {
     return status;

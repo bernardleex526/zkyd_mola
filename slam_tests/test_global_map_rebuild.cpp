@@ -232,3 +232,22 @@ TEST(GlobalMapRebuild, RealBackendAndMapRunThroughEngineWorkers) {
   EXPECT_NEAR(snapshot->points.points.front().x, 1.0F, 1e-5F);
 }
 #endif
+
+
+TEST(GlobalMapRebuild, AppliesCalibrationOnlyToSensorFrameClouds) {
+  VoxelGlobalMap map;
+  ASSERT_TRUE(map.configure({{"t_base_cloud", std::vector<double>{1., 0., 0., 0., 0., 0., 1.}}}).isOk());
+  ASSERT_TRUE(map.resetSession().isOk());
+  ASSERT_TRUE(map.start().isOk());
+  auto raw = frame(1, 0., 2.F);
+  const auto first = map.rebuild({raw}, trajectory(1, 1, 10.));
+  ASSERT_TRUE(first.ok());
+  ASSERT_EQ(first.value->points.points.size(), 1U);
+  EXPECT_FLOAT_EQ(first.value->points.points.front().x, 13.F);
+  raw.cloud_frame = raw.base_frame;
+  raw.local_cloud.points.front().x = 3.F;
+  const auto canonical = map.rebuild({raw}, trajectory(2, 1, 10.));
+  ASSERT_TRUE(canonical.ok());
+  ASSERT_EQ(canonical.value->points.points.size(), 1U);
+  EXPECT_FLOAT_EQ(canonical.value->points.points.front().x, 13.F);
+}

@@ -168,4 +168,9 @@ def load_profile(path: str | Path) -> RobotProfile:
     compute["memory_limit_mb"] = int(memory_limit_mb)
     compute["gpu_available"] = bool(compute.get("gpu_available", False))
 
-    return RobotProfile(robot_id, namespace, frames, kinematics, footprint, limits, sensors, compute)
+    profile = RobotProfile(robot_id, namespace, frames, kinematics, footprint, limits, sensors, compute)
+    from .extrinsics import transform_between
+    for name, sensor in sensors.items():
+        if sensor.get("available", False) and sensor.get("frame"):
+            transform_between(profile, "base", name)
+    return profile

@@ -31,6 +31,9 @@ struct AdapterConfig {
   double keyframe_distance_m = 1.0;
   double keyframe_rotation_rad = 0.25;
   TimestampNs keyframe_max_interval_ns = 1'000'000'000;
+  // Static base <- incoming odometry child (FAST-LIO body/IMU).
+  Pose3D T_base_body;
+  // Static base <- incoming point cloud. Applied once by the SLAM host.
   Pose3D T_base_cloud;
 };
 

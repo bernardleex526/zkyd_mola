@@ -116,3 +116,21 @@ TEST(RosConversions, RejectsMixedRevisionsAndMissingTrajectoryKeys) {
 }
 
 }  // namespace
+
+
+namespace {
+TEST(SourceCloudExtrinsics, NormalizesBeforeSubmapAndGlobalMapConsumers) {
+  auto input = frame(1, 1000, 9.0);
+  input.local_cloud.points = {{1,2,3,4}};
+  Pose3D extrinsic;
+  extrinsic.t = Eigen::Vector3d(1,0,0);
+  extrinsic.q = Eigen::AngleAxisd(1.5707963267948966, Eigen::Vector3d::UnitZ());
+  ASSERT_TRUE(transformCloudToBase(input, extrinsic).isOk());
+  EXPECT_EQ(input.cloud_frame, "base_link");
+  EXPECT_NEAR(input.local_cloud.points[0].x, -1.0, 1e-6);
+  EXPECT_NEAR(input.local_cloud.points[0].y, 1.0, 1e-6);
+  EXPECT_FLOAT_EQ(input.local_cloud.points[0].z, 3.0);
+  EXPECT_FLOAT_EQ(input.local_cloud.points[0].intensity, 4.0);
+  EXPECT_DOUBLE_EQ(input.T_odom_base.t.x(), 9.0);
+}
+}

@@ -178,7 +178,10 @@ Result<MapRevision> VoxelGlobalMap::rebuild(
     }
 
     const Eigen::Isometry3d T_map_cloud =
-        pose_iterator->second.toIsometry() * extrinsic.toIsometry();
+        pose_iterator->second.toIsometry() *
+        (frame.cloud_frame == frame.base_frame
+             ? Eigen::Isometry3d::Identity()
+             : extrinsic.toIsometry());
     for (const PointXYZI& point : frame.local_cloud.points) {
       const Eigen::Vector3d transformed =
           T_map_cloud * Eigen::Vector3d(point.x, point.y, point.z);

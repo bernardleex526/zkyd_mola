@@ -1,3 +1,4 @@
+#include "zkyd_mola/ros/frame_transforms.hpp"
 #include "zkyd_mola/provider_source/remote_provider_source.hpp"
 
 #include <builtin_interfaces/msg/time.hpp>
@@ -264,6 +265,7 @@ struct RemoteProviderSource::Impl {
   LocalizationCallback localization_callback;
   ProviderSessionGate gate;
   ProviderSessionConfig gate_config;
+  Pose3D T_base_cloud;
   std::string frame_topic = "/slam_provider/frame_v1";
   std::string status_topic = "/slam_provider/runtime_status_v1";
   std::string odometry_topic = "/slam_provider/odometry";
@@ -460,7 +462,7 @@ Status RemoteProviderSource::setLocalizationCallback(
 
 Pose3D RemoteProviderSource::baseToCloud() const {
   std::lock_guard<std::mutex> lock(impl_->mutex);
-  return Pose3D{};
+  return impl_->T_base_cloud;
 }
 
 Status RemoteProviderSource::configure(const ParameterMap& parameters) {
@@ -494,6 +496,12 @@ Status RemoteProviderSource::configure(const ParameterMap& parameters) {
     return status;
   }
 
+  std::vector<double> extrinsic{0,0,0,0,0,0,1};
+  const auto extrinsic_status = readOptional(parameters, "t_base_cloud", extrinsic);
+  if (!extrinsic_status.isOk()) return extrinsic_status;
+  const auto parsed = parseRigidTransform(extrinsic, "t_base_cloud");
+  if (!parsed.ok()) return parsed.status;
+  impl_->T_base_cloud = *parsed.value;
   impl_->gate_config = std::move(gate_candidate);
   impl_->frame_topic = topicUnderNamespace(provider_namespace, "frame_v1");
   impl_->status_topic =

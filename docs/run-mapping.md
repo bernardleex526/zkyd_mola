@@ -83,3 +83,24 @@ ros2 service call /slam/save_map slam_interfaces/srv/SaveMap \
 
 Algorithm changes use configuration selection plus process restart. Runtime
 plugin hot switching is not supported.
+
+
+## 机器人外参与点云坐标
+
+Robot Profile 中每个传感器的 `extrinsics` 为父坐标系到该传感器的
+`[x, y, z, roll, pitch, yaw]`，角度单位为弧度；支持 lidar 挂在 IMU 下的嵌套配置。
+Provider manifest 的 `transform_bindings` 用 frame role 指定 parent/child，
+可输出 `pose`（xyz + qxyzw）、`translation` 或行优先 `rotation_matrix`。
+FAST-LIO 默认绑定 IMU←lidar 到 `mapping.extrinsic_T/R`，并关闭在线外参估计。
+
+FAST-LIO 的 body 里程计和 body 点云指 IMU 坐标系。适配器用
+`input.t_base_body`（旧 source 插件为 `t_base_body`）转换机器人基座位姿、
+速度及协方差；source 的 `t_base_cloud` 表示 base←输入点云。
+SLAM host 在进入子图、回环和地图模块前将点云统一转换到 base，并更新 frame 标识。
+VoxelGlobalMap 对已处于 base 的点云不再应用自身外参；直接调用该插件处理传感器
+坐标点云时，仍可使用其 `t_base_cloud` 参数。
+
+旧 `mapping.launch.py` 的 `imu_x/y/z/roll/pitch/yaw` 和
+`lidar_x/y/z/roll/pitch/yaw` 都相对 base；这些参数同时配置静态 TF、
+FAST-LIO 标定与 source 转换。实际使用时应填入经确认的机器人标定值。
+非零外参单元与 ROS 节点测试验证坐标一致性，不代表真实数据集精度已经验收。

@@ -430,3 +430,23 @@ def test_mapping_launch_starts_real_stack_and_shuts_down_cleanly() -> None:
             f"{failure}\nlaunch output:\n{output[-6000:]}"
         ) from failure
     assert process.returncode == 0, output[-6000:]
+
+
+def test_legacy_mapping_binds_body_and_lidar_calibration():
+    import math
+    from launch_ros.parameter_descriptions import ParameterValue
+    from launch.substitutions import LaunchConfiguration
+
+    context = LaunchContext()
+    for role in ("lidar", "imu"):
+        for axis in ("x", "y", "z", "roll", "pitch", "yaw"):
+            context.launch_configurations[f"{role}_{axis}"] = "0.0"
+    context.launch_configurations.update(imu_x="1.0", imu_yaw=str(math.pi / 2),
+                                         lidar_x="1.0", lidar_y="0.2", lidar_yaw=str(math.pi / 2))
+    for action in load_mapping_launch()._calibration(context):
+        action.execute(context)
+    def value(name):
+        return ParameterValue(LaunchConfiguration(f"calibration_{name}")).evaluate(context)
+    assert value("base_body") == pytest.approx([1., 0., 0., 0., 0., math.sin(math.pi / 4), math.cos(math.pi / 4)])
+    assert value("imu_lidar_translation") == pytest.approx([.2, 0., 0.])
+    assert value("imu_lidar_rotation") == pytest.approx([1., 0., 0., 0., 1., 0., 0., 0., 1.])
