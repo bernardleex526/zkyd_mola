@@ -19,6 +19,9 @@ jobs:
           rosdep init 2>/dev/null || true
           rosdep update
           rosdep install --from-paths . --ignore-src -r -y --rosdistro humble
+      - name: Verify pinned FAST-LIO patches and covariance
+        shell: bash
+        run: bash scripts/ci/test_fastlio_covariance.sh
       - name: Build
         shell: bash
         run: |

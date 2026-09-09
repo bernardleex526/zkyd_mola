@@ -1328,31 +1328,6 @@ void SlamLifecycleNode::publishRuntimeOutputs(
     if (!diagnostic_status.isOk()) {
       logFailure(diagnostic_status, "publish diagnostics");
     }
-    const auto& loop_metrics = snapshot.metrics;
-    RCLCPP_INFO(
-        get_logger(),
-        "loop rejection breakdown: candidates=%zu constraints=%zu rejected=%zu "
-        "[missing_history=%zu submap=%zu fitness=%zu overlap=%zu "
-        "translation=%zu rotation=%zu constraint=%zu other=%zu]",
-        loop_metrics.loop_candidates,
-        snapshot.session_state.loop_constraints,
-        loop_metrics.loop_registration_rejected,
-        loop_metrics.loop_rejected_missing_history,
-        loop_metrics.loop_rejected_submap, loop_metrics.loop_rejected_fitness,
-        loop_metrics.loop_rejected_overlap,
-        loop_metrics.loop_rejected_translation,
-        loop_metrics.loop_rejected_rotation,
-        loop_metrics.loop_rejected_constraint, loop_metrics.loop_rejected_other);
-    if (!snapshot.accepted_loop_constraints.empty()) {
-      std::string accepted;
-      for (const auto& constraint : snapshot.accepted_loop_constraints) {
-        if (!accepted.empty()) accepted += ", ";
-        accepted += std::to_string(constraint.from) + "->" +
-                    std::to_string(constraint.to);
-      }
-      RCLCPP_INFO(get_logger(), "accepted loop constraints: %s",
-                  accepted.c_str());
-    }
   } catch (const std::exception& exception) {
     logFailure(Status::error(ErrorCode::InternalError, "slam_node",
                              "publishRuntimeOutputs", exception.what()),

@@ -95,3 +95,36 @@ TEST(GtsamLoopClosure, CorrectsSyntheticCircleClosureError) {
       optimized.value->T_map_base_by_keyframe.at(0).t;
   EXPECT_LT(closure_error.norm(), 0.1);
 }
+
+TEST(GtsamLoopClosure, GrossFalseLoopDoesNotDeformConsistentOdometry) {
+  GtsamBackend backend;
+  ASSERT_TRUE(backend.configure({}).isOk());
+  ASSERT_TRUE(backend.resetSession().isOk());
+  ASSERT_TRUE(backend.start().isOk());
+  for (int i = 0; i <= 10; ++i) {
+    auto pose = Eigen::Isometry3d::Identity();
+    pose.translation().x() = 0.1 * i;
+    ASSERT_TRUE(backend.addKeyframe(frame(i, pose)).isOk());
+    if (i > 0) {
+      auto delta = Eigen::Isometry3d::Identity();
+      delta.translation().x() = 0.1;
+      ASSERT_TRUE(backend.addConstraint(edge(ConstraintType::Odometry,
+          i - 1, i, delta, 10000.)).isOk());
+    }
+  }
+  auto false_delta = Eigen::Isometry3d::Identity();
+  false_delta.translation().x() = 3.;
+  ASSERT_TRUE(backend.addConstraint(edge(ConstraintType::Loop,
+      0, 10, false_delta, 10000.)).isOk());
+  const auto result = backend.optimize();
+  ASSERT_TRUE(result.ok());
+  EXPECT_NEAR(result.value->T_map_base_by_keyframe.at(10).t.x(), 1.0, 0.01);
+}
+
+TEST(GtsamLoopClosure, RejectsInvalidRobustScale) {
+  GtsamBackend backend;
+  EXPECT_FALSE(backend.configure({{"loop_robust_scale", 0.0}}).isOk());
+  EXPECT_FALSE(backend.configure({{"loop_robust_scale", -1.0}}).isOk());
+  EXPECT_FALSE(backend.configure({{"loop_robust_scale", std::string("1")}}).isOk());
+  EXPECT_TRUE(backend.configure({{"loop_robust_scale", 2.0}}).isOk());
+}

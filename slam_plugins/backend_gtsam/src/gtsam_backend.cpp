@@ -13,6 +13,7 @@
 #include <gtsam/slam/BetweenFactor.h>
 #include <gtsam/slam/PriorFactor.h>
 
+#include <cmath>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -73,6 +74,7 @@ struct GtsamBackend::Impl {
   std::size_t gauge_prior_count = 0;
   std::size_t external_constraint_count = 0;
   RevisionId revision_id = 0;
+  double loop_robust_scale = 1.0;
 
   Status claimDataThread(const char* operation) {
     if (!active) {
@@ -103,11 +105,22 @@ struct GtsamBackend::Impl {
 GtsamBackend::GtsamBackend() : impl_(std::make_unique<Impl>()) {}
 GtsamBackend::~GtsamBackend() = default;
 
-Status GtsamBackend::configure(const ParameterMap&) {
+Status GtsamBackend::configure(const ParameterMap& parameters) {
   std::lock_guard<std::mutex> lock(impl_->access_mutex);
   if (impl_->active) {
     return invalidState("configure", "cannot configure an active backend");
   }
+  double loop_robust_scale = 1.0;
+  const auto found = parameters.find("loop_robust_scale");
+  if (found != parameters.end()) {
+    const auto* value = std::get_if<double>(&found->second);
+    if (value == nullptr || !std::isfinite(*value) || *value <= 0.0) {
+      return error(ErrorCode::InvalidConfig, "configure",
+                   "loop_robust_scale must be a positive finite double");
+    }
+    loop_robust_scale = *value;
+  }
+  impl_->loop_robust_scale = loop_robust_scale;
   impl_->configured = true;
   return Status::okStatus();
 }
@@ -210,8 +223,15 @@ Status GtsamBackend::addConstraint(
   }
 
   try {
-    const auto noise = gtsam::noiseModel::Gaussian::Information(
+    gtsam::SharedNoiseModel noise = gtsam::noiseModel::Gaussian::Information(
         informationMatrix(constraint.information));
+    if (constraint.type == ConstraintType::Loop) {
+      // Geometric verification can still accept aliases. Bound their influence
+      // using the entire whitened six-dimensional residual as one block.
+      noise = gtsam::noiseModel::Robust::Create(
+          gtsam::noiseModel::mEstimator::Cauchy::Create(impl_->loop_robust_scale),
+          noise);
+    }
     if (constraint.type == ConstraintType::Prior) {
       impl_->graph.addPrior(graphKey(constraint.to),
                             toGtsam(constraint.T_from_to), noise);

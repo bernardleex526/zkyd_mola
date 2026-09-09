@@ -8,6 +8,7 @@ FetchContent_MakeAvailable(googletest)
 set(ZKYD_CORE_TEST_SOURCES
   test_core_types.cpp
   test_validation.cpp
+  test_uncertainty.cpp
   test_engine_lifecycle.cpp
   test_engine_config.cpp
   test_reorder_buffer.cpp

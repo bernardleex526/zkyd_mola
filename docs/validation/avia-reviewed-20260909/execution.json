@@ -1,0 +1,6 @@
+{
+  "launch_exit_code": 0,
+  "validator_exit_code": 0,
+  "public_source": "/var/tmp/codex-slam-audit-20260908/public-data/quick-shack-provenance.json",
+  "ground_truth_available": false
+}

@@ -1,4 +1,5 @@
 #include "zkyd_mola/registration_open3d/open3d_gicp_registration.hpp"
+#include "zkyd_mola/core/uncertainty.hpp"
 
 #include <open3d/geometry/PointCloud.h>
 #include <open3d/pipelines/registration/GeneralizedICP.h>
@@ -37,7 +38,7 @@ open3d::geometry::PointCloud toOpen3d(const PointCloud& cloud) {
 bool stabilizeInformation(Matrix6d& information) {
   constexpr double kMinimumEigenvalue = 1e-3;
   constexpr double kMaximumEigenvalue = 1e6;
-  information = 0.5 * (information + information.transpose());
+  information = (0.5 * (information + information.transpose())).eval();
   if (!information.allFinite()) {
     return false;
   }
@@ -53,7 +54,7 @@ bool stabilizeInformation(Matrix6d& information) {
           .cwiseMin(kMaximumEigenvalue);
   information = eigen_solver.eigenvectors() * eigenvalues.asDiagonal() *
                 eigen_solver.eigenvectors().transpose();
-  information = 0.5 * (information + information.transpose());
+  information = (0.5 * (information + information.transpose())).eval();
   return validateInformation(information).isOk();
 }
 
@@ -231,10 +232,20 @@ Result<RegistrationResult> Open3dGicpRegistration::align(
           open3d::pipelines::registration::GetInformationMatrixFromPointClouds(
               source, target, impl_->max_correspondence_distance_m,
               result.transformation_);
-      if (!stabilizeInformation(converted.information)) {
-        converted.converged = false;
-        converted.information = Matrix6d::Identity();
-      }
+      if (stabilizeInformation(converted.information)) {
+        // Open3D accumulates target-frame left perturbations; BetweenFactor
+        // uses Local(measured, predicted), a right perturbation at measured.
+        const auto right = rightTangentInformation(converted.T_candidate_current,
+                                                    converted.information);
+        if (!right.ok()) {
+          return Result<RegistrationResult>::failure(right.status);
+        }
+        converted.information = *right.value;
+        // Translation in the adjoint can expand the spectrum again. Enforce
+        // the public bounds in the tangent actually consumed by the backend.
+        converted.converged = stabilizeInformation(converted.information);
+      } else converted.converged = false;
+      if (!converted.converged) converted.information = Matrix6d::Identity();
     } else {
       converted.information = Matrix6d::Identity();
     }

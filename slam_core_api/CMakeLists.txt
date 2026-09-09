@@ -12,6 +12,7 @@ include(GNUInstallDirs)
 add_library(slam_core_api STATIC
   src/types.cpp
   src/validation.cpp
+  src/uncertainty.cpp
 )
 add_library(zkyd_mola::slam_core_api ALIAS slam_core_api)
 set_target_properties(slam_core_api PROPERTIES POSITION_INDEPENDENT_CODE ON)

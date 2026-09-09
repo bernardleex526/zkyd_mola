@@ -56,7 +56,8 @@ def _actions(context):
 
     map_server = LifecycleNode(
         package="nav2_map_server", executable="map_server", name="map_server", namespace="",
-        parameters=[{"use_sim_time": use_sim_time, "yaml_filename": LaunchConfiguration("map_yaml"), "frame_id": profile.frames["map"]}],
+        parameters=[{"use_sim_time": use_sim_time, "yaml_filename": LaunchConfiguration("map_yaml"), "frame_id": profile.frames["map"],
+                     "topic_name": "/localization/bootstrap_map"}],
         output="screen",
     )
     algorithm_files = []
@@ -82,7 +83,8 @@ def _actions(context):
     algorithm = LifecycleNode(
         package=algorithm_spec["package"], executable=algorithm_spec["executable"],
         name=algorithm_spec["name"], namespace=algorithm_spec.get("namespace", ""),
-        parameters=[model_defaults] + algorithm_files + [algorithm_parameters], output="screen",
+        parameters=[model_defaults] + algorithm_files + [algorithm_parameters],
+        remappings=[("map", "/localization/bootstrap_map")], output="screen",
     )
     manager = Node(
         package="nav2_lifecycle_manager", executable="lifecycle_manager",

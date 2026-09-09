@@ -1,4 +1,5 @@
 #include "zkyd_mola/engine/engine.hpp"
+#include "zkyd_mola/core/uncertainty.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -419,6 +420,26 @@ Status Engine::commitFrames(const std::vector<LocalMapFrame>& frames) {
     return status;
   }
   for (const LocalMapFrame& frame : frames) {
+    std::optional<RelativeConstraint> odometry_constraint;
+    if (previous_committed_frame_.has_value()) {
+      RelativeConstraint constraint;
+      constraint.type = ConstraintType::Odometry;
+      constraint.from = previous_committed_frame_->keyframe_id;
+      constraint.to = frame.keyframe_id;
+      constraint.T_from_to =
+          frame.T_odom_base.relativeTo(previous_committed_frame_->T_odom_base);
+      const auto information = relativeOdometryInformation(*previous_committed_frame_, frame);
+      if (!information.ok()) {
+        {
+          std::lock_guard<std::mutex> lock(runtime_->mutex);
+          runtime_->metrics.last_error = information.status;
+        }
+        state_ = EngineState::Error;
+        return information.status;
+      }
+      constraint.information = *information.value;
+      odometry_constraint = std::move(constraint);
+    }
     const std::string backend_name = plugins_.backend.name;
     const auto backend = plugins_.backend.plugin;
     Status status =
@@ -431,15 +452,9 @@ Status Engine::commitFrames(const std::vector<LocalMapFrame>& frames) {
       return status;
     }
 
-    if (previous_committed_frame_.has_value()) {
-      RelativeConstraint constraint;
-      constraint.type = ConstraintType::Odometry;
-      constraint.from = previous_committed_frame_->keyframe_id;
-      constraint.to = frame.keyframe_id;
-      constraint.T_from_to =
-          frame.T_odom_base.relativeTo(previous_committed_frame_->T_odom_base);
+    if (odometry_constraint) {
       status = executeBackendStatus(
-          "addConstraint", [backend, backend_name, constraint]() {
+          "addConstraint", [backend, backend_name, constraint = *odometry_constraint]() {
             return invoke(backend_name, "addConstraint",
                           [&]() { return backend->addConstraint(constraint); });
           });

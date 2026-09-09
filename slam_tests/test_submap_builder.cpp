@@ -72,3 +72,23 @@ TEST(SubmapBuilder, RejectsASelectedMemberWithoutACloud) {
   EXPECT_FALSE(built.ok());
   EXPECT_EQ(built.status.code, ErrorCode::InvalidData);
 }
+
+TEST(SubmapBuilder, DescriptorYawPreservesOdometryRollAndPitch) {
+  auto anchor = frame(0, 0.0);
+  auto current = frame(20, 0.2);
+  const double yaw = 0.6, pitch = -0.8, roll = 1.0;
+  current.T_odom_base.q = Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()) *
+      Eigen::AngleAxisd(pitch, Eigen::Vector3d::UnitY()) *
+      Eigen::AngleAxisd(roll, Eigen::Vector3d::UnitX());
+  LoopCandidate candidate;
+  candidate.keyframe_id = 0;
+  candidate.initial_guess.q = Eigen::AngleAxisd(-0.2, Eigen::Vector3d::UnitZ());
+  const auto result = SubmapBuilder{0}.build(candidate, current, {anchor});
+  ASSERT_TRUE(result.ok());
+  const Eigen::Quaterniond expected =
+      Eigen::AngleAxisd(-0.2, Eigen::Vector3d::UnitZ()) *
+      Eigen::AngleAxisd(pitch, Eigen::Vector3d::UnitY()) *
+      Eigen::AngleAxisd(roll, Eigen::Vector3d::UnitX());
+  EXPECT_LT(result.value->initial_guess.q.angularDistance(expected), 1e-9);
+  EXPECT_LT((result.value->initial_guess.t - current.T_odom_base.t).norm(), 1e-9);
+}
