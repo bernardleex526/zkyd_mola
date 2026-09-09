@@ -27,7 +27,7 @@ def test_provider_manifests_are_profile_frame_driven():
     assert fastlio["adapter"]["frame_bindings"] == {
         "output.odom_frame": "odom",
         "output.base_frame": "base",
-        "output.cloud_frame": "lidar",
+        "output.cloud_frame": "imu",
     }
     auxiliary = fastlio["auxiliary_nodes"]
     assert any(item["executable"] == "lidar_ordering_node" for item in auxiliary)
@@ -68,3 +68,52 @@ def test_mapping_launch_supports_enabled_and_native_provider_paths():
     assert "stream_lifecycle = algorithm_spec.get" in source
     assert 'package="robot_profile"' in source
     assert 'f"frames.{role}"' in source
+
+
+def test_standalone_localization_declares_navigation_config():
+    import importlib.util
+    from launch import LaunchContext
+    from launch.actions import DeclareLaunchArgument
+    from launch.substitutions import LaunchConfiguration
+    spec = importlib.util.spec_from_file_location("localization_launch", ROOT / "launch/localization.launch.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    context = LaunchContext()
+    context.launch_configurations.update(map_yaml="/map.yaml", map_archive="/archive")
+    for action in module.generate_launch_description().entities:
+        if isinstance(action, DeclareLaunchArgument):
+            action.execute(context)
+    assert LaunchConfiguration("nav2_params").perform(context) == ""
+
+
+def test_provider_file_custom_model_survives_default_profile_binding(tmp_path, monkeypatch):
+    import importlib.util
+    from launch import LaunchContext
+    from launch.actions import DeclareLaunchArgument
+    from robot_profile.profile import load_profile
+    spec = importlib.util.spec_from_file_location("localization_model_launch", ROOT / "launch/localization.launch.py")
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    custom = tmp_path / "amcl.yaml"
+    custom.write_text(yaml.safe_dump({"amcl": {"ros__parameters": {
+        "robot_model_type": "vendor/CustomModel", "min_particles": 80, "max_particles": 160}}}))
+    provider = yaml.safe_load(_text("config/providers/amcl.yaml"))["provider"]
+    provider["algorithm"]["parameter_files"] = [str(custom)]
+    profile = load_profile(ROOT / "config/robots/differential.yaml")
+    monkeypatch.setattr(module, "_load", lambda *args: (profile, provider))
+    parameters = []
+    lifecycle_node = module.LifecycleNode
+    def capture(**kwargs):
+        if kwargs.get("name") == "amcl": parameters.extend(kwargs["parameters"])
+        return lifecycle_node(**kwargs)
+    monkeypatch.setattr(module, "LifecycleNode", capture)
+    context = LaunchContext()
+    context.launch_configurations.update(map_yaml="/map.yaml", map_archive="/archive")
+    for action in module.generate_launch_description().entities:
+        if isinstance(action, DeclareLaunchArgument): action.execute(context)
+    module._actions(context)
+    effective = {}
+    for layer in parameters:
+        if isinstance(layer, dict): effective.update(layer)
+        else: effective.update(yaml.safe_load(Path(layer).read_text())["amcl"]["ros__parameters"])
+    assert effective["robot_model_type"] == "vendor/CustomModel"
+    assert effective["min_particles"] == 80 and effective["max_particles"] == 160

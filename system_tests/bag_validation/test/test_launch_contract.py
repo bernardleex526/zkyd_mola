@@ -29,7 +29,7 @@ def test_validation_launch_reuses_mapping_stack_with_bag_specific_overrides():
         for entity in description.entities
         if isinstance(entity, DeclareLaunchArgument)
     }
-    assert arguments == {"output_dir"}
+    assert arguments == {"output_dir", "time_field", "time_unit", "time_reference"}
 
     includes = [
         entity
@@ -48,6 +48,7 @@ def test_validation_launch_reuses_mapping_stack_with_bag_specific_overrides():
         "lidar_topic",
         "imu_topic",
         "lidar_type",
+        "lidar_timestamp_unit",
         "ordered_lidar_topic",
         "lidar_reorder_window_ms",
         "lidar_ordering_queue_depth",
@@ -57,3 +58,7 @@ def test_validation_launch_reuses_mapping_stack_with_bag_specific_overrides():
         "plugin_deadline_ms",
         "shutdown_on_cleanup",
     }
+
+    assert launch_arguments["lidar_type"] == "2"
+    assert launch_arguments["lidar_timestamp_unit"] == "0"
+    assert launch_arguments["lidar_topic"] == "/zkyd_mola/points_timed"

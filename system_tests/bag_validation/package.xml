@@ -2,7 +2,7 @@
 <package format="3">
   <name>zkyd_mola_bag_validation</name>
   <version>0.1.0</version>
-  <description>Non-interactive MID360 rosbag acceptance and JSON reporting.</description>
+  <description>Timed PointCloud2 rosbag acceptance and JSON reporting.</description>
   <maintainer email="zkyd@example.com">zkyd</maintainer>
   <license>MIT</license>
 
@@ -17,6 +17,7 @@
   <exec_depend>rclpy</exec_depend>
   <exec_depend>ros2bag</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>sensor_bridge</exec_depend>
   <exec_depend>slam_interfaces</exec_depend>
   <exec_depend>system_bringup</exec_depend>
   <exec_depend>tf2_msgs</exec_depend>

@@ -1,0 +1,53 @@
+diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
+--- a/src/laserMapping.cpp
++++ b/src/laserMapping.cpp
+@@ -33,6 +33,7 @@
+ // ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ // POSSIBILITY OF SUCH DAMAGE.
+ #include <omp.h>
++#include "ros_covariance.hpp"
+ #include <mutex>
+ #include <math.h>
+ #include <thread>
+@@ -656,18 +657,13 @@
+     odomAftMapped.child_frame_id = "body";
+     odomAftMapped.header.stamp = get_ros_time(lidar_end_time);
+     set_posestamp(odomAftMapped.pose);
++    const auto P = kf.get_P();
++    const Eigen::Matrix<double, 6, 6> covariance = fastlioRosPoseCovariance(
++        P.topLeftCorner<6,6>(), state_point.rot.toRotationMatrix());
++    for (int row = 0; row < 6; ++row)
++        for (int column = 0; column < 6; ++column)
++            odomAftMapped.pose.covariance[row * 6 + column] = covariance(row, column);
+     pubOdomAftMapped->publish(odomAftMapped);
+-    auto P = kf.get_P();
+-    for (int i = 0; i < 6; i ++)
+-    {
+-        int k = i < 3 ? i + 3 : i - 3;
+-        odomAftMapped.pose.covariance[i*6 + 0] = P(k, 3);
+-        odomAftMapped.pose.covariance[i*6 + 1] = P(k, 4);
+-        odomAftMapped.pose.covariance[i*6 + 2] = P(k, 5);
+-        odomAftMapped.pose.covariance[i*6 + 3] = P(k, 0);
+-        odomAftMapped.pose.covariance[i*6 + 4] = P(k, 1);
+-        odomAftMapped.pose.covariance[i*6 + 5] = P(k, 2);
+-    }
+ 
+     geometry_msgs::msg::TransformStamped trans;
+     trans.header.frame_id = "camera_init";
+diff --git a/include/ros_covariance.hpp b/include/ros_covariance.hpp
+new file mode 100644
+--- /dev/null
++++ b/include/ros_covariance.hpp
+@@ -0,0 +1,12 @@
++#pragma once
++#include <Eigen/Core>
++
++// IKFoM state: world-frame position then right/body SO(3) rotation error.
++// ROS pose covariance: position then fixed/world-axis rotation error.
++inline Eigen::Matrix<double, 6, 6> fastlioRosPoseCovariance(
++    const Eigen::Matrix<double, 6, 6>& state_covariance,
++    const Eigen::Matrix3d& world_from_body) {
++  Eigen::Matrix<double, 6, 6> jacobian = Eigen::Matrix<double, 6, 6>::Identity();
++  jacobian.bottomRightCorner<3,3>() = world_from_body;
++  return jacobian * state_covariance * jacobian.transpose();
++}

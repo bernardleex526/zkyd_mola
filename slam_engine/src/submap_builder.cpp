@@ -91,8 +91,14 @@ Result<SubmapBuildResult> SubmapBuilder::build(
       candidate.initial_guess.q.toRotationMatrix();
   const double descriptor_yaw =
       std::atan2(descriptor_rotation(1, 0), descriptor_rotation(0, 0));
+  const Eigen::Matrix3d odometry_rotation = odometry_guess.q.toRotationMatrix();
+  const double odometry_yaw =
+      std::atan2(odometry_rotation(1, 0), odometry_rotation(0, 0));
+  // ScanContext estimates heading only. Retain the measured tilt instead of
+  // flattening a six-degree-of-freedom lidar scan before GICP.
   result.initial_guess.q = Eigen::Quaterniond(
-      Eigen::AngleAxisd(descriptor_yaw, Eigen::Vector3d::UnitZ()));
+      Eigen::AngleAxisd(descriptor_yaw - odometry_yaw, Eigen::Vector3d::UnitZ())) *
+      odometry_guess.q;
   result.initial_guess.t = odometry_guess.t;
   return Result<SubmapBuildResult>::success(std::move(result));
 }

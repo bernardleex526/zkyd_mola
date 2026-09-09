@@ -16,6 +16,9 @@
 
 namespace zkyd::slam_node {
 
+// Canonicalize sensor-frame points once, before all engine plugins.
+Status transformCloudToBase(LocalMapFrame& frame, const Pose3D& T_base_cloud);
+
 struct FrameNames {
   std::string map = "map";
   std::string odom = "odom";

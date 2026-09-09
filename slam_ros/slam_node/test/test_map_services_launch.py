@@ -64,7 +64,7 @@ def _parameters(source_root: Path) -> dict:
 
 @pytest.mark.launch_test
 def generate_test_description():
-    os.environ["ROS_DOMAIN_ID"] = str(200 + (os.getpid() % 20))
+    # CTest supplies the same reserved domain to the test and launched nodes.
     source_root = Path(os.environ["ZKYD_MOLA_SOURCE_ROOT"])
     slam_process = launch_ros.actions.LifecycleNode(
         package="slam_node",

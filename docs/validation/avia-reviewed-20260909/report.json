@@ -1,0 +1,135 @@
+{
+  "artifacts": {
+    "map.pcd": 3710642,
+    "map.pgm": 168685,
+    "map.yaml": 141,
+    "trajectory.csv": 43450
+  },
+  "bag": {
+    "path": "/var/tmp/codex-slam-audit-20260908/public-data/quick-shack-clocked",
+    "size_bytes": 239808512,
+    "storage_identifier": "sqlite3",
+    "topics": {
+      "/livox/imu": {
+        "count": 9953,
+        "type": "sensor_msgs/msg/Imu"
+      },
+      "/livox/lidar": {
+        "count": 491,
+        "type": "livox_ros_driver2/msg/CustomMsg"
+      }
+    }
+  },
+  "checks": [
+    {
+      "detail": "path='/var/tmp/codex-slam-audit-20260908/public-data/quick-shack-clocked', size_bytes=239808512, topics=['/livox/imu', '/livox/lidar']",
+      "id": "bag_input",
+      "passed": true
+    },
+    {
+      "detail": "keyframes=141",
+      "id": "keyframes",
+      "passed": true
+    },
+    {
+      "detail": "loop_candidates=126",
+      "id": "loop_candidates",
+      "passed": true
+    },
+    {
+      "detail": "loop_constraints=73",
+      "id": "geometric_loops",
+      "passed": true
+    },
+    {
+      "detail": "map_points=92612",
+      "id": "map_points",
+      "passed": true
+    },
+    {
+      "detail": "occupied_cells=15848",
+      "id": "occupied_cells",
+      "passed": true
+    },
+    {
+      "detail": "raw=0.086455m, optimized=0.069876m, limit=0.186455m",
+      "id": "endpoint_improvement",
+      "passed": true
+    },
+    {
+      "detail": "odometry=487, local_cloud=487",
+      "id": "source_outputs",
+      "passed": true
+    },
+    {
+      "detail": "connected=True",
+      "id": "tf_connected",
+      "passed": true
+    },
+    {
+      "detail": "max_age_ms=290.0",
+      "id": "tf_age",
+      "passed": true
+    },
+    {
+      "detail": "map_odom_authorities=['slam_node']",
+      "id": "tf_authority",
+      "passed": true
+    },
+    {
+      "detail": "fatal_diagnostics=[]",
+      "id": "fatal_diagnostics",
+      "passed": true
+    },
+    {
+      "detail": "sizes={'map.pcd': 3710642, 'map.pgm': 168685, 'map.yaml': 141, 'trajectory.csv': 43450}",
+      "id": "artifacts",
+      "passed": true
+    },
+    {
+      "detail": "exit_codes={'fastlio2': 0, 'slam_node': 0, 'bag_play': 0, 'validator': 0}",
+      "id": "process_exit_codes",
+      "passed": true
+    }
+  ],
+  "dependency_shas": {
+    "libopen3d-dev": "0.14.1+dfsg-7build3",
+    "ros-humble-gtsam": "4.2.0-3jammy.20260226.005743",
+    "vendor/FAST_LIO_ROS2": "2fffc570a25d0df172720bac034fbdb6a13d2162",
+    "vendor/Livox-SDK2": "f5d9375f84efe2b15bc0a052d3e18482ed13adf4",
+    "vendor/livox_ros_driver2": "4f40ab789d7305207a3b371f635b114068b68601"
+  },
+  "duration_seconds": 105.611351184,
+  "fatal_diagnostics": [],
+  "passed": true,
+  "process_exit_codes": {
+    "bag_play": 0,
+    "fastlio2": 0,
+    "slam_node": 0,
+    "validator": 0
+  },
+  "schema_version": 1,
+  "slam": {
+    "keyframes": 141,
+    "loop_candidates": 126,
+    "loop_constraints": 73,
+    "loop_registration_rejected": 53,
+    "map_points": 92612,
+    "map_revision": 77,
+    "occupied_cells": 15848,
+    "optimized_endpoint_error_m": 0.06987622881641439,
+    "raw_endpoint_error_m": 0.08645537858475301,
+    "trajectory_revision": 77
+  },
+  "source_outputs": {
+    "local_cloud": 487,
+    "odometry": 487
+  },
+  "tf": {
+    "connected": true,
+    "map_odom_authorities": [
+      "slam_node"
+    ],
+    "max_age_ms": 290.0
+  }
+}

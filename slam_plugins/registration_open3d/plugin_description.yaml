@@ -1,6 +1,6 @@
 class_id: zkyd_mola/Open3dGicpRegistration
 base_class: zkyd::RegistrationPlugin
-api_version: 1
+api_version: 2
 capabilities: [registration, generalized_icp, information_matrix]
 parameters:
   max_correspondence_distance_m:

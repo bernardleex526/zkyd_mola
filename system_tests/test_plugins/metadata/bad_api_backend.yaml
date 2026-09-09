@@ -1,5 +1,5 @@
 class_id: zkyd_mola_test/BadApiBackend
 base_class: zkyd::BackendPlugin
-api_version: 1
+api_version: 2
 capabilities: [pose_graph]
 parameters: {}

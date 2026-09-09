@@ -158,7 +158,7 @@ def _provider_parameters() -> dict:
 def generate_test_description():
     # A fresh domain prevents Fast DDS participants from a just-finished
     # launch test retaining writers on this domain.
-    os.environ["ROS_DOMAIN_ID"] = str(130 + (os.getpid() % 60))
+    # CTest supplies the same reserved domain to the test and launched nodes.
     source_root = Path(os.environ["ZKYD_MOLA_SOURCE_ROOT"])
     slam_process = launch_ros.actions.LifecycleNode(
         package="slam_node",

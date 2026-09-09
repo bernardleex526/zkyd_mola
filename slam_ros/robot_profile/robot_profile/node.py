@@ -1,5 +1,3 @@
-import math
-
 import rclpy
 from geometry_msgs.msg import TransformStamped
 from rclpy.node import Node
@@ -10,16 +8,7 @@ from tf2_ros.static_transform_broadcaster import StaticTransformBroadcaster
 from .profile import load_profile
 
 
-def _quaternion_from_rpy(roll: float, pitch: float, yaw: float):
-    cr, sr = math.cos(roll / 2.0), math.sin(roll / 2.0)
-    cp, sp = math.cos(pitch / 2.0), math.sin(pitch / 2.0)
-    cy, sy = math.cos(yaw / 2.0), math.sin(yaw / 2.0)
-    return (
-        sr * cp * cy - cr * sp * sy,
-        cr * sp * cy + sr * cp * sy,
-        cr * cp * sy - sr * sp * cy,
-        cr * cp * cy + sr * sp * sy,
-    )
+from .extrinsics import quaternion_from_rpy as _quaternion_from_rpy
 
 
 class RobotProfileNode(Node):

@@ -25,3 +25,9 @@ reproducibility source.
 - PyYAML (Ubuntu python3-yaml)
 - pytest (Ubuntu python3-pytest)
 - Provider V2 remains repository-local; no new vendored algorithm source was added.
+
+
+The ordered FAST-LIO patch set also includes
+`third_party/patches/FAST_LIO_ROS2-odometry-covariance.patch`: publish the current
+IKFoM covariance before sending odometry, preserve position/rotation ordering,
+and rotate SO(3) body-tangent covariance and cross terms into fixed odom axes.

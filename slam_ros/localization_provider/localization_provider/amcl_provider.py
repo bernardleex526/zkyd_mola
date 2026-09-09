@@ -8,6 +8,7 @@ import rclpy
 from geometry_msgs.msg import PoseWithCovarianceStamped
 from lifecycle_msgs.msg import State
 from nav_msgs.msg import Odometry
+from std_srvs.srv import Empty
 from rclpy.lifecycle import LifecycleNode, TransitionCallbackReturn
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from slam_interfaces.msg import ProviderInfo, ProviderLocalizationPoseV1, ProviderRuntimeStatusV1
@@ -51,6 +52,8 @@ class AmclProvider(LifecycleNode):
         self.declare_parameter("amcl_pose_topic", "/amcl_pose")
         self.declare_parameter("odometry_topic", "/odom")
         self.declare_parameter("max_pair_age_ms", 250)
+        self.declare_parameter("nomotion_update_service", "/request_nomotion_update")
+        self.declare_parameter("nomotion_update_period_ms", 200)
 
         self._lock = threading.RLock()
         self._active = False
@@ -71,6 +74,9 @@ class AmclProvider(LifecycleNode):
         self._odom_sub = None
         self._info_service = None
         self._reset_service = None
+        self._update_client = None
+        self._update_timer = None
+        self._update_future = None
 
     def on_configure(self, state):
         del state
@@ -88,6 +94,10 @@ class AmclProvider(LifecycleNode):
             or pair_age_ms <= 0
         ):
             self.get_logger().error("invalid provider identity, namespace, frames, or max_pair_age_ms")
+            return TransitionCallbackReturn.FAILURE
+        update_period_ms = int(self.get_parameter("nomotion_update_period_ms").value)
+        if update_period_ms <= 0:
+            self.get_logger().error("nomotion_update_period_ms must be positive")
             return TransitionCallbackReturn.FAILURE
         self._max_pair_age_ns = pair_age_ms * 1_000_000
 
@@ -116,6 +126,10 @@ class AmclProvider(LifecycleNode):
         self._info_service = self.create_service(GetProviderInfo, f"{prefix}/provider_info", self._get_info)
         self._reset_service = self.create_service(ResetProviderSession, f"{prefix}/reset_session", self._reset_session)
         self._timer = self.create_timer(0.5, self._publish_status)
+        service = str(self.get_parameter("nomotion_update_service").value)
+        if service:
+            self._update_client = self.create_client(Empty, service)
+            self._update_timer = self.create_timer(update_period_ms / 1000.0, self._request_update)
         self._configured = True
         self._health_message = "configured"
         return TransitionCallbackReturn.SUCCESS
@@ -142,6 +156,11 @@ class AmclProvider(LifecycleNode):
         self._configured = False
         if self._timer is not None:
             self.destroy_timer(self._timer)
+        if self._update_timer is not None:
+            self.destroy_timer(self._update_timer)
+        if self._update_client is not None:
+            self.destroy_client(self._update_client)
+        self._update_timer = self._update_client = self._update_future = None
         for subscription in (self._pose_sub, self._odom_sub):
             if subscription is not None:
                 self.destroy_subscription(subscription)
@@ -156,6 +175,15 @@ class AmclProvider(LifecycleNode):
         self._info_service = self._reset_service = None
         self._last_odom = None
         return TransitionCallbackReturn.SUCCESS
+
+    def _request_update(self):
+        # AMCL otherwise suppresses stationary pose updates. Request a fresh
+        # scan update, never synthesize or restamp a stale localization pose.
+        # One outstanding request bounds work if AMCL stops responding.
+        if (self._active and self._update_client is not None
+                and self._update_client.service_is_ready()
+                and (self._update_future is None or self._update_future.done())):
+            self._update_future = self._update_client.call_async(Empty.Request())
 
     def _on_odom(self, msg):
         if not self._active:

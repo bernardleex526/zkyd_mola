@@ -65,6 +65,8 @@ slam_node:
         type: zkyd_mola/GtsamBackend
         manifest: package://backend_gtsam/plugin_description.yaml
         required_capabilities: [pose_graph]
+        params:
+          loop_robust_scale: 1.0
       global_map:
         name: global_voxel_map
         type: zkyd_mola/VoxelGlobalMap

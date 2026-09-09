@@ -1,5 +1,5 @@
 class_id: zkyd_mola_test/TestRegistration
 base_class: zkyd::RegistrationPlugin
-api_version: 1
+api_version: 2
 capabilities: [registration]
 parameters: {}

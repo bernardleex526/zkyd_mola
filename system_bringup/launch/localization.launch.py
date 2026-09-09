@@ -1,4 +1,6 @@
 from pathlib import Path
+import yaml
+from robot_profile.navigation import navigation_parameters
 
 from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
 from launch import LaunchDescription
@@ -54,14 +56,26 @@ def _actions(context):
 
     map_server = LifecycleNode(
         package="nav2_map_server", executable="map_server", name="map_server", namespace="",
-        parameters=[{"use_sim_time": use_sim_time, "yaml_filename": LaunchConfiguration("map_yaml")}],
+        parameters=[{"use_sim_time": use_sim_time, "yaml_filename": LaunchConfiguration("map_yaml"), "frame_id": profile.frames["map"],
+                     "topic_name": "/localization/bootstrap_map"}],
         output="screen",
     )
     algorithm_files = []
     for item in algorithm_spec.get("parameter_files", []):
         path = Path(str(item))
         algorithm_files.append(str(path if path.is_absolute() else share / "config" / path))
+    selected = LaunchConfiguration("nav2_params").perform(context)
+    # Provider parameter_files remain authoritative unless the caller supplies
+    # an explicit override; profile binding only contributes robot properties.
+    configured = navigation_parameters(profile, yaml.safe_load(Path(selected).read_text()) if selected else {})
+    profile_parameters = configured.get(algorithm_spec["name"], {}).get("ros__parameters", {}).copy()
+    model_defaults = {}
+    if not selected and "robot_model_type" in profile_parameters:
+        # Explicit provider models override the profile-derived default; the
+        # frame bindings below still remain canonical for every provider.
+        model_defaults["robot_model_type"] = profile_parameters.pop("robot_model_type")
     algorithm_parameters = {
+        **profile_parameters,
         "use_sim_time": use_sim_time,
         **algorithm_spec.get("parameters", {}),
         **_frame_parameters(algorithm_spec, profile),
@@ -69,7 +83,8 @@ def _actions(context):
     algorithm = LifecycleNode(
         package=algorithm_spec["package"], executable=algorithm_spec["executable"],
         name=algorithm_spec["name"], namespace=algorithm_spec.get("namespace", ""),
-        parameters=algorithm_files + [algorithm_parameters], output="screen",
+        parameters=[model_defaults] + algorithm_files + [algorithm_parameters],
+        remappings=[("map", "/localization/bootstrap_map")], output="screen",
     )
     manager = Node(
         package="nav2_lifecycle_manager", executable="lifecycle_manager",
@@ -120,6 +135,7 @@ def _actions(context):
     slam_parameters = {
         "use_sim_time": use_sim_time,
         "mode": "localization",
+        "plugins.global_map.params.map_frame": profile.frames["map"],
         "plugins.source.params.provider_namespace": namespace.strip("/"),
         **{f"frames.{role}": frame for role, frame in profile.frames.items()},
     }
@@ -172,6 +188,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("use_sim_time", default_value="false"),
         DeclareLaunchArgument("autostart", default_value="true"),
+        DeclareLaunchArgument("nav2_params", default_value=""),
         DeclareLaunchArgument("map_yaml"),
         DeclareLaunchArgument("map_archive"),
         DeclareLaunchArgument("initial_x", default_value="0.0"),

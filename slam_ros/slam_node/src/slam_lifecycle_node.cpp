@@ -643,9 +643,16 @@ SlamLifecycleNode::CallbackReturn SlamLifecycleNode::on_configure(
     status = validateCapabilities(configuration.value->mode,
                                   candidate_capabilities.capabilities);
   }
+  Pose3D candidate_source_to_base;
   if (status.isOk()) {
     status = invokeSource(source, "configure", [&source](auto& plugin) {
       return plugin.configure(source.parameters);
+    });
+  }
+  if (status.isOk()) {
+    status = invokeSource(source, "baseToCloud", [&candidate_source_to_base](auto& plugin) {
+      candidate_source_to_base = plugin.baseToCloud();
+      return validatePose(candidate_source_to_base);
     });
   }
   if (status.isOk()) {
@@ -658,6 +665,7 @@ SlamLifecycleNode::CallbackReturn SlamLifecycleNode::on_configure(
     return CallbackReturn::FAILURE;
   }
 
+  source_to_base_ = candidate_source_to_base;
   operating_mode_ = configuration.value->mode;
   frame_names_ = std::move(configuration.value->frames);
   capability_snapshot_ = std::move(candidate_capabilities);
@@ -883,6 +891,11 @@ SlamLifecycleNode::CallbackReturn SlamLifecycleNode::on_error(
 void SlamLifecycleNode::acceptFrame(LocalMapFrame frame) noexcept {
   if (!accepting_frames_.load(std::memory_order_acquire) || !engine_) return;
   try {
+    const Status transformed = transformCloudToBase(frame, source_to_base_);
+    if (!transformed.isOk()) {
+      logFailure(transformed, "source cloud transform");
+      return;
+    }
     const Status status = engine_->feed(frame);
     if (!status.isOk()) logFailure(status, "feed");
   } catch (const std::exception& exception) {
@@ -1314,31 +1327,6 @@ void SlamLifecycleNode::publishRuntimeOutputs(
         diagnostics_publisher_->publish(diagnosticsInput(snapshot, now), now);
     if (!diagnostic_status.isOk()) {
       logFailure(diagnostic_status, "publish diagnostics");
-    }
-    const auto& loop_metrics = snapshot.metrics;
-    RCLCPP_INFO(
-        get_logger(),
-        "loop rejection breakdown: candidates=%zu constraints=%zu rejected=%zu "
-        "[missing_history=%zu submap=%zu fitness=%zu overlap=%zu "
-        "translation=%zu rotation=%zu constraint=%zu other=%zu]",
-        loop_metrics.loop_candidates,
-        snapshot.session_state.loop_constraints,
-        loop_metrics.loop_registration_rejected,
-        loop_metrics.loop_rejected_missing_history,
-        loop_metrics.loop_rejected_submap, loop_metrics.loop_rejected_fitness,
-        loop_metrics.loop_rejected_overlap,
-        loop_metrics.loop_rejected_translation,
-        loop_metrics.loop_rejected_rotation,
-        loop_metrics.loop_rejected_constraint, loop_metrics.loop_rejected_other);
-    if (!snapshot.accepted_loop_constraints.empty()) {
-      std::string accepted;
-      for (const auto& constraint : snapshot.accepted_loop_constraints) {
-        if (!accepted.empty()) accepted += ", ";
-        accepted += std::to_string(constraint.from) + "->" +
-                    std::to_string(constraint.to);
-      }
-      RCLCPP_INFO(get_logger(), "accepted loop constraints: %s",
-                  accepted.c_str());
     }
   } catch (const std::exception& exception) {
     logFailure(Status::error(ErrorCode::InternalError, "slam_node",

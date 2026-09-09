@@ -1,6 +1,6 @@
 class_id: zkyd_mola/FastLio2Adapter
 base_class: zkyd::LmrSourcePlugin
-api_version: 1
+api_version: 2
 capabilities: [local_map_frames, approximate_sync, canonical_odom_tf]
 parameters:
   odometry_topic:
@@ -70,3 +70,11 @@ parameters:
     type: double_array
     required: false
     default: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+  t_base_body:
+    type: double_array
+    required: false
+    default: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+  observation_origin_in_cloud:
+    type: double_array
+    required: false
+    default: []

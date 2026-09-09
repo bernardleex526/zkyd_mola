@@ -8,7 +8,7 @@
 
 namespace zkyd {
 
-inline constexpr std::uint32_t kPluginApiVersion = 1;
+inline constexpr std::uint32_t kPluginApiVersion = 2;
 
 enum class HealthState { Healthy, Degraded, Error };
 

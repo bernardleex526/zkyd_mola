@@ -1,6 +1,6 @@
 class_id: zkyd_mola_test/TestSource
 base_class: zkyd::LmrSourcePlugin
-api_version: 1
+api_version: 2
 capabilities: [local_map_frames]
 parameters:
   emit_test_frames:

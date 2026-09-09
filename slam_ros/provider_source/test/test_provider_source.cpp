@@ -967,7 +967,7 @@ TEST(RemoteProviderSource, ManifestMatchesContractSchema) {
             (std::vector<std::string>{"local_map_frames", "odometry",
                                       "localization_pose", "provider_frame_v1",
                                       "provider_status_v1"}));
-  EXPECT_EQ(metadata.value->parameters().size(), 5U);
+  EXPECT_EQ(metadata.value->parameters().size(), 7U);
 }
 
 TEST(RemoteProviderSource, LoadsThroughPluginlib) {

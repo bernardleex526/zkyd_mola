@@ -1,10 +1,16 @@
+import json
+import math
 from pathlib import Path
+from types import SimpleNamespace
+
+from robot_profile.extrinsics import extrinsic_parameters
 
 from ament_index_python.packages import PackageNotFoundError
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.actions import EmitEvent
+from launch.actions import OpaqueFunction, SetLaunchConfiguration
 from launch.actions import ExecuteProcess
 from launch.actions import RegisterEventHandler
 from launch.actions import TimerAction
@@ -56,6 +62,26 @@ def _static_transform(name: str, child: str, prefix: str) -> Node:
     )
 
 
+
+def _calibration(context):
+    sensors = {}
+    for role in ("lidar", "imu"):
+        values = [float(LaunchConfiguration(f"{role}_{axis}").perform(context))
+                  for axis in ("x", "y", "z", "roll", "pitch", "yaw")]
+        if not all(math.isfinite(value) for value in values):
+            raise ValueError(f"{role} calibration must contain finite numbers")
+        sensors[role] = {"available": True, "frame": f"{role}_link",
+                         "parent_frame": "base_link", "extrinsics": values}
+    profile = SimpleNamespace(frames={"base": "base_link"}, sensors=sensors)
+    parameters = extrinsic_parameters({"transform_bindings": {
+        "base_body": {"parent": "base", "child": "imu"},
+        "imu_lidar_translation": {"parent": "imu", "child": "lidar", "format": "translation"},
+        "imu_lidar_rotation": {"parent": "imu", "child": "lidar", "format": "rotation_matrix"},
+    }}, profile)
+    return [SetLaunchConfiguration(f"calibration_{name}", json.dumps(value))
+            for name, value in parameters.items()]
+
+
 def generate_launch_description() -> LaunchDescription:
     share = _package_share()
     use_sim_time = LaunchConfiguration("use_sim_time")
@@ -78,6 +104,7 @@ def generate_launch_description() -> LaunchDescription:
 
     arguments = [
         DeclareLaunchArgument("use_sim_time", default_value="false"),
+        DeclareLaunchArgument("fastlio_params", default_value=str(share / "config" / "fastlio2_mid360.yaml")),
         DeclareLaunchArgument("bag_path", default_value=""),
         DeclareLaunchArgument(
             "output_dir",
@@ -89,6 +116,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("lidar_topic", default_value="/livox/lidar"),
         DeclareLaunchArgument("imu_topic", default_value="/livox/imu"),
         DeclareLaunchArgument("lidar_type", default_value="1"),
+        DeclareLaunchArgument("lidar_timestamp_unit", default_value="3"),
         DeclareLaunchArgument(
             "ordered_lidar_topic", default_value="/zkyd_mola/lidar_ordered"
         ),
@@ -111,7 +139,7 @@ def generate_launch_description() -> LaunchDescription:
         executable="fastlio_mapping",
         name="fastlio2",
         parameters=[
-            str(share / "config" / "fastlio2_mid360.yaml"),
+            LaunchConfiguration("fastlio_params"),
             {
                 "use_sim_time": use_sim_time,
                 "common.lid_topic": PythonExpression(
@@ -126,7 +154,14 @@ def generate_launch_description() -> LaunchDescription:
                     ]
                 ),
                 "common.imu_topic": imu_topic,
+                "pcd_save.pcd_save_en": False,
+                "publish.scan_bodyframe_pub_en": True,
+                "publish.scan_publish_en": True,
+                "mapping.extrinsic_est_en": False,
+                "mapping.extrinsic_T": ParameterValue(LaunchConfiguration("calibration_imu_lidar_translation")),
+                "mapping.extrinsic_R": ParameterValue(LaunchConfiguration("calibration_imu_lidar_rotation")),
                 "preprocess.lidar_type": ParameterValue(lidar_type, value_type=int),
+                "preprocess.timestamp_unit": ParameterValue(LaunchConfiguration("lidar_timestamp_unit"), value_type=int),
             },
         ],
         output="screen",
@@ -170,6 +205,10 @@ def generate_launch_description() -> LaunchDescription:
                     loop_min_overlap, value_type=float
                 ),
                 "session.output_dir": output_dir,
+                "plugins.source.params.t_base_body": ParameterValue(LaunchConfiguration("calibration_base_body")),
+                "plugins.source.params.t_base_cloud": ParameterValue(LaunchConfiguration("calibration_base_body")),
+                "plugins.source.params.cloud_frame": "imu_link",
+                "plugins.source.params.observation_origin_in_cloud": ParameterValue(LaunchConfiguration("calibration_imu_lidar_translation")),
             },
         ],
         output="screen",
@@ -243,6 +282,7 @@ def generate_launch_description() -> LaunchDescription:
     return LaunchDescription(
         arguments
         + [
+            OpaqueFunction(function=_calibration),
             _static_transform("base_to_lidar_static_tf", "lidar_link", "lidar"),
             _static_transform("base_to_imu_static_tf", "imu_link", "imu"),
             lidar_ordering,

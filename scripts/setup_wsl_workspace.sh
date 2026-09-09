@@ -2,9 +2,8 @@
 
 set -euo pipefail
 
-workspace=${ZKYD_MOLA_WS:-/home/bernardx526/zkyd_mola_ws}
+workspace=${ZKYD_MOLA_WS:-${XDG_DATA_HOME:-$HOME/.local/share}/zkyd_mola_ws}
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
-expected_repo=/mnt/d/slam/zkyd_mola
 src_root="$workspace/src"
 project_link="$src_root/zkyd_mola"
 package_mirror="$src_root/zkyd_mola_packages"
@@ -26,11 +25,10 @@ if printf '%s\n' "$overlay_paths" |
   fail "X30/M20 overlay detected; start from a clean ROS 2 Humble shell"
 fi
 
-[[ "$repo_root" == "$expected_repo" ]] ||
-  fail "expected source at $expected_repo, got $repo_root"
 [[ -f "$repos_file" ]] || fail "missing dependency manifest: $repos_file"
 command -v vcs >/dev/null || fail "vcstool is not installed"
 command -v cmake >/dev/null || fail "cmake is not installed"
+command -v python3 >/dev/null || fail "python3 is not installed"
 
 mkdir -p "$src_root/vendor"
 if [[ -L "$project_link" ]]; then
@@ -43,7 +41,7 @@ else
 fi
 
 # The repository root has a standalone CMake superbuild, so colcon stops
-# recursion there. Preserve the single D-drive source tree while exposing its
+# recursion there. Preserve the source tree while exposing its
 # package-bearing top-level directories through a layout-compatible link farm.
 mkdir -p "$package_mirror"
 for relative_dir in \
@@ -72,36 +70,28 @@ vcs import --recursive "$src_root" <"$repos_file"
 verify_checkout() {
   local path=$1
   local expected=$2
-  local compatibility_patch=${3-}
   [[ -d "$path/.git" ]] || fail "dependency checkout missing: $path"
   local actual
   actual=$(git -C "$path" rev-parse HEAD)
   [[ "$actual" == "$expected" ]] ||
     fail "revision mismatch for $path: expected $expected, got $actual"
   if [[ -n "$(git -C "$path" status --porcelain --untracked-files=no)" ]]; then
-    [[ -n "$compatibility_patch" ]] ||
-      fail "tracked changes found in dependency checkout: $path"
-    git -C "$path" apply --reverse --check "$compatibility_patch" >/dev/null 2>&1 ||
-      fail "unexpected tracked changes found in dependency checkout: $path"
+    fail "tracked changes found in dependency checkout: $path"
   fi
 }
 
 fastlio_patch="$repo_root/third_party/patches/FAST_LIO_ROS2-lidar-timestamp-jitter.patch"
 [[ -f "$fastlio_patch" ]] || fail "missing FAST-LIO2 compatibility patch: $fastlio_patch"
+covariance_patch="$repo_root/third_party/patches/FAST_LIO_ROS2-odometry-covariance.patch"
+[[ -f "$covariance_patch" ]] || fail "missing FAST-LIO2 covariance patch: $covariance_patch"
 
-verify_checkout "$src_root/vendor/FAST_LIO_ROS2" \
-  2fffc570a25d0df172720bac034fbdb6a13d2162 "$fastlio_patch"
-verify_checkout "$sdk_source" \
-  f5d9375f84efe2b15bc0a052d3e18482ed13adf4
-verify_checkout "$src_root/vendor/livox_ros_driver2" \
-  4f40ab789d7305207a3b371f635b114068b68601
-
-if ! git -C "$src_root/vendor/FAST_LIO_ROS2" apply --reverse --check \
-    "$fastlio_patch" >/dev/null 2>&1; then
-  git -C "$src_root/vendor/FAST_LIO_ROS2" apply --check "$fastlio_patch" ||
-    fail "FAST-LIO2 compatibility patch no longer applies"
-  git -C "$src_root/vendor/FAST_LIO_ROS2" apply "$fastlio_patch"
-fi
+verify_checkout "$sdk_source" f5d9375f84efe2b15bc0a052d3e18482ed13adf4
+verify_checkout "$livox_driver_source" 4f40ab789d7305207a3b371f635b114068b68601
+python3 "$repo_root/scripts/verify_vendor_patches.py" \
+  "$src_root/vendor/FAST_LIO_ROS2" \
+  2fffc570a25d0df172720bac034fbdb6a13d2162 \
+  "$fastlio_patch" \
+  "$covariance_patch"
 
 # Upstream intentionally ships separate ROS 1/ROS 2 manifests and its helper
 # script copies one into place before invoking colcon. Select the ROS 2

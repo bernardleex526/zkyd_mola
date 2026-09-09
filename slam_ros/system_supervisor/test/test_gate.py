@@ -1,6 +1,6 @@
 from system_supervisor.gate import GateConfig, GateInputs, SafetyGate
 
-CFG = GateConfig(750_000_000, 500_000_000, 500_000_000, 5_000_000_000)
+CFG = GateConfig(750_000_000, 500_000_000, 500_000_000)
 
 def ready(now=10_000_000_000):
     return GateInputs(now, now, now, now, now, 3, 0, 1)

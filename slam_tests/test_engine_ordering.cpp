@@ -116,3 +116,37 @@ TEST(EngineOrdering, RejectsDuplicateIdOrTimestampBeforeCommit) {
   EXPECT_EQ(engine.sessionState().accepted_frames, 1u);
   EXPECT_TRUE(fixture.backend->keyframes.empty());
 }
+
+
+TEST(EngineOrdering, CarriesOdometryUncertaintyIntoBackendConstraints) {
+  Engine engine;
+  OrderingFixture fixture;
+  ASSERT_TRUE(engine.configure(EngineConfig{}, fixture.plugins()).isOk());
+  ASSERT_TRUE(engine.activate().isOk());
+  auto first = validFrame(1, 1000000000, 0.);
+  auto second = validFrame(2, 2000000000, 1.);
+  first.odom_covariance = second.odom_covariance = .0001 * Matrix6d::Identity();
+  ASSERT_TRUE(engine.feed(first).isOk());
+  ASSERT_TRUE(engine.feed(second).isOk());
+  ASSERT_TRUE(engine.flush().isOk());
+  ASSERT_EQ(fixture.backend->constraints.size(), 1U);
+  EXPECT_NEAR(fixture.backend->constraints.front().information(3,3), 5000., 1e-6);
+}
+
+
+TEST(EngineOrdering, InvalidPropagationDoesNotInsertOrphanBackendKeyframe) {
+  Engine engine;
+  OrderingFixture fixture;
+  EngineConfig config;
+  config.max_lateness_ns = 0;
+  ASSERT_TRUE(engine.configure(config, fixture.plugins()).isOk());
+  ASSERT_TRUE(engine.activate().isOk());
+  ASSERT_TRUE(engine.feed(validFrame(1,1000000000,0.)).isOk());
+  auto second = validFrame(2,2000000000,1e308);
+  second.local_cloud.points.front().x = 1.F;
+  const auto status = engine.feed(second);
+  EXPECT_FALSE(status.isOk());
+  ASSERT_EQ(fixture.backend->keyframes.size(),1U);
+  EXPECT_EQ(fixture.backend->keyframes.front().keyframe_id,1U);
+  EXPECT_TRUE(fixture.backend->constraints.empty());
+}

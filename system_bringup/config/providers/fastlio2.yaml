@@ -7,6 +7,11 @@ provider:
     executable: fastlio_mapping
     name: fastlio2
     parameter_files: [fastlio2_mid360.yaml]
+    parameters:
+      mapping.extrinsic_est_en: false
+    transform_bindings:
+      mapping.extrinsic_T: {parent: imu, child: lidar, format: translation}
+      mapping.extrinsic_R: {parent: imu, child: lidar, format: rotation_matrix}
     parameter_bindings:
       common.lid_topic: {launch_argument: ordered_lidar_topic, type: string}
       common.imu_topic: {launch_argument: imu_topic, type: string}
@@ -40,7 +45,13 @@ provider:
     frame_bindings:
       output.odom_frame: odom
       output.base_frame: base
-      output.cloud_frame: lidar
+      output.cloud_frame: imu
+    transform_bindings:
+      input.t_base_body: {parent: base, child: imu, format: pose}
+  source:
+    transform_bindings:
+      observation_origin_in_cloud: {parent: imu, child: lidar, format: translation}
+      t_base_cloud: {parent: base, child: imu, format: pose}
   capabilities: [pose, odometry, map_output, save_map, session_reset, health]
   required_robot_capabilities: [sensor:lidar, sensor:imu, compute:cpu]
 

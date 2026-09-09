@@ -41,7 +41,7 @@ std::string validManifest(
     const std::string& class_id = "zkyd_mola/TestBackend") {
   return "class_id: " + class_id + R"(
 base_class: zkyd::BackendPlugin
-api_version: 1
+api_version: 2
 capabilities: [mapping, loop_closure]
 parameters:
   iterations:
@@ -96,7 +96,7 @@ TEST(PluginMetadata, ParsesImmutableMetadataAndAppliesDefaults) {
 TEST(PluginMetadata, RejectsMissingOrUnknownTopLevelFields) {
   TemporaryManifest missing(R"(
 base_class: zkyd::BackendPlugin
-api_version: 1
+api_version: 2
 capabilities: [mapping]
 parameters: {}
 )");
@@ -115,9 +115,9 @@ parameters: {}
 
 TEST(PluginMetadata, RejectsApiVersionAndBaseClassMismatch) {
   std::string wrong_version = validManifest();
-  const std::string version_marker = "api_version: 1";
+  const std::string version_marker = "api_version: 2";
   wrong_version.replace(wrong_version.find(version_marker),
-                        version_marker.size(), "api_version: 2");
+                        version_marker.size(), "api_version: 3");
   TemporaryManifest api_manifest(wrong_version);
   TemporaryManifest base_manifest(validManifest());
 
@@ -203,4 +203,15 @@ TEST(PluginMetadata, EnforcesNumericBoundsAndStringAllowedValues) {
                       manifest.path());
   expectManifestError(allowed_result.status, ErrorCode::InvalidConfig,
                       manifest.path());
+}
+
+
+TEST(PluginMetadata, RejectsPreviousCoreLayoutBeforePluginLoad) {
+  std::string old_version = validManifest();
+  const std::string marker = "api_version: 2";
+  old_version.replace(old_version.find(marker), marker.size(), "api_version: 1");
+  TemporaryManifest manifest(old_version);
+  const auto result = parsePluginMetadata(manifest.path());
+  EXPECT_FALSE(result.ok());
+  EXPECT_EQ(result.status.code, ErrorCode::PluginApiMismatch);
 }

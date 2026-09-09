@@ -3,7 +3,6 @@
     status_timeout_ms: 750
     localization_timeout_ms: 500
     tf_timeout_ms: 500
-    map_timeout_ms: 5000
     stop_republish_ms: 100
     map_frame: map
     base_frame: base_link

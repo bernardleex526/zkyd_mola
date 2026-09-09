@@ -130,7 +130,7 @@ TEST(BadManifests, MetadataApiDuplicateIdAndUnknownParameterAreRejected) {
   TemporaryFile api_two("zkyd-api-two",
                         "class_id: zkyd_mola_test/FutureBackend\n"
                         "base_class: zkyd::BackendPlugin\n"
-                        "api_version: 2\n"
+                        "api_version: 3\n"
                         "capabilities: [pose_graph]\n"
                         "parameters: {}\n");
   const auto api_result = parsePluginMetadata(api_two.path());

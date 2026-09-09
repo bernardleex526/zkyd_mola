@@ -232,3 +232,60 @@ TEST(GlobalMapRebuild, RealBackendAndMapRunThroughEngineWorkers) {
   EXPECT_NEAR(snapshot->points.points.front().x, 1.0F, 1e-5F);
 }
 #endif
+
+
+TEST(GlobalMapRebuild, AppliesCalibrationOnlyToSensorFrameClouds) {
+  VoxelGlobalMap map;
+  ASSERT_TRUE(map.configure({{"t_base_cloud", std::vector<double>{1., 0., 0., 0., 0., 0., 1.}}}).isOk());
+  ASSERT_TRUE(map.resetSession().isOk());
+  ASSERT_TRUE(map.start().isOk());
+  auto raw = frame(1, 0., 2.F);
+  const auto first = map.rebuild({raw}, trajectory(1, 1, 10.));
+  ASSERT_TRUE(first.ok());
+  ASSERT_EQ(first.value->points.points.size(), 1U);
+  EXPECT_FLOAT_EQ(first.value->points.points.front().x, 13.F);
+  raw.cloud_frame = raw.base_frame;
+  raw.local_cloud.points.front().x = 3.F;
+  const auto canonical = map.rebuild({raw}, trajectory(2, 1, 10.));
+  ASSERT_TRUE(canonical.ok());
+  ASSERT_EQ(canonical.value->points.points.size(), 1U);
+  EXPECT_FLOAT_EQ(canonical.value->points.points.front().x, 13.F);
+}
+
+
+TEST(GlobalMapRebuild, ObservationOriginAndReturnsFollowOptimizedPose) {
+  VoxelGlobalMap map;
+  startMap(map);
+  auto scan = frame(1, 0., 3.F);
+  scan.cloud_frame = scan.base_frame;
+  scan.observation_origin = Eigen::Vector3d(1., 0., 0.);
+  auto first = map.rebuild({scan}, trajectory(1, 1, 10.));
+  ASSERT_TRUE(first.ok());
+  ASSERT_TRUE(first.value->observations);
+  ASSERT_EQ(first.value->observations->size(), 1U);
+  EXPECT_DOUBLE_EQ(first.value->observations->front().origin.x(), 11.);
+  EXPECT_FLOAT_EQ(first.value->observations->front().returns.points.front().x, 13.F);
+  auto second = map.rebuild({scan}, trajectory(2, 1, 20.));
+  ASSERT_TRUE(second.ok());
+  EXPECT_DOUBLE_EQ(second.value->observations->front().origin.x(), 21.);
+  EXPECT_FLOAT_EQ(second.value->observations->front().returns.points.front().x, 23.F);
+  EXPECT_DOUBLE_EQ(first.value->observations->front().origin.x(), 11.);
+}
+
+
+TEST(GlobalMapRebuild, TransformOverflowPreservesPreviousSnapshot) {
+  VoxelGlobalMap map;
+  startMap(map);
+  auto scan = frame(1, 0., 1.F);
+  ASSERT_TRUE(map.rebuild({scan}, trajectory(1, 1, 0.)).ok());
+  const auto previous = map.snapshot();
+  auto result = map.rebuild({scan}, trajectory(2, 1, 1e40));
+  EXPECT_FALSE(result.ok());
+  EXPECT_EQ(result.status.code, ErrorCode::InvalidData);
+  EXPECT_EQ(map.snapshot(), previous);
+  scan.observation_origin = Eigen::Vector3d(1e308, 0., 0.);
+  result = map.rebuild({scan}, trajectory(2, 1, 1e308));
+  EXPECT_FALSE(result.ok());
+  EXPECT_EQ(result.status.code, ErrorCode::InvalidData);
+  EXPECT_EQ(map.snapshot(), previous);
+}
