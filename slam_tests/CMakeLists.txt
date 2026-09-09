@@ -12,6 +12,7 @@ set(ZKYD_CORE_TEST_SOURCES
   test_engine_config.cpp
   test_reorder_buffer.cpp
   test_engine_ordering.cpp
+  test_occupancy_projection.cpp
   test_global_map_rebuild.cpp
   test_submap_builder.cpp
   test_loop_pipeline.cpp
@@ -29,6 +30,7 @@ target_link_libraries(slam_modular_core_tests PRIVATE
   slam_core_api
   slam_engine
   map_voxel
+  projection_occupancy
   detector_scancontext
   GTest::gtest_main
 )

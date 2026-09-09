@@ -182,7 +182,7 @@ Result<OccupancyGrid2D> HeightFilteredProjection::project(
   }
   grid.origin.t = Eigen::Vector3d(origin_x, origin_y, 0.0);
   grid.cells.assign(static_cast<std::size_t>(grid.width) * grid.height,
-                    std::int8_t{0});
+                    std::int8_t{-1});
   for (const PointXYZI* point : filtered) {
     const auto x = static_cast<std::uint32_t>(
         std::floor((point->x - origin_x) / impl_->resolution_m));

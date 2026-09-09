@@ -18,10 +18,12 @@
 - 非零外参：适配器转换基座位姿、速度和协方差，host 统一点云坐标；Profile 与旧启动入口均绑定 FAST-LIO IMU←lidar 标定。地图避免二次变换，配置拒绝给 base 设置其他父帧。
 - 真实 provider/host 进程验证 1 米偏移、90° 旋转和自定义坐标系下的地图点、里程计、协方差。新增测试使用匹配的传感器 QoS；生命周期响应丢失时通过 GetState 核实，不重复发送状态变更。
 
+- 投影栅格默认 unknown，仅有效高度回波标记 occupied；两个回归测试覆盖回波间未知区域及高度过滤不产生空闲证据。
+
 ## 当前证据与限制
 
 - WSL 的 /tmp 曾在中断后清理。本轮从固定提交 02ba039 与保留的修复脚本恢复，重新构建 22 个 ROS 包，工作区改为 /var/tmp/codex-slam-audit-20260908，源代码另备份在 Windows outputs/fix-checkpoint.tar.gz。
-- 核心 CTest：68/68 通过。
+- 核心 CTest：70/70 通过。
 - Supervisor：13 项通过，含真实 ROS 中 late map subscriber、断 TF、暂停 /clock 后无输入仍停车、恢复 TF 和无效地图。
 - 生命周期测试重复 5 次通过；输出链测试以 GetState 核实后重复 5 次通过。
 - 当前完整 colcon 汇总：286 tests、0 errors、0 failures、1 skipped。五个 Python 包现通过 tests_require 显式启用 pytest，实际收集 14/7/3/5/13 项。本轮日志为 /var/tmp/codex-slam-audit-20260908/extrinsic-verified-log；聚合计数不等同独立场景数。跳过项是当前工作区未提供 Livox vendor 源码目录的发现检查，Livox 消息依赖仍复用本机安装，不能据此声称干净环境依赖验收完成。
@@ -31,7 +33,7 @@
 ## 尚需完成（不能用局部测试替代）
 
 1. 已完成非零外参数学与真实节点验证；仍需在具有可靠标定的公开数据和完整机器人仿真中验证。
-2. 修复栅格投影 unknown/free/occupied 的观测语义，避免把未观测包围盒直接作为可通行区。
+2. 已修复包围盒默认空闲错误：无观测单元保持 unknown；仍需增加真实射线观测输入，产生可导航 free 单元。当前融合点云接口没有观测起点，不能假设所有点来自地图原点或机器人中心。
 3. 继续定位真实回放前端轨迹与回环拒绝原因；增加具有可核实来源/标定/真值的公开数据测试。
 4. 完整建图→保存/加载→定位→Supervisor→Nav2→Gazebo 底盘多目标闭环，验证唯一 TF/map/cmd_vel 权限及断源停车恢复。
 5. 验证不同运动学/机器人 profile 与全局、局部规划器替换；完整接入传感器/odom/URDF 的启动链。
