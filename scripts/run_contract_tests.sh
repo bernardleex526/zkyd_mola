@@ -6,6 +6,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # resolve different files to the same module name (for example
 # `test.test_colcon_unittest`) and raises ImportMismatchError. Keep the test
 # processes isolated, matching the CI workflow.
+python3 -m pytest -q "$ROOT/slam_ros/sensor_bridge/test"
 python3 -m pytest -q "$ROOT/slam_ros/robot_profile/test"
 python3 -m pytest -q "$ROOT/slam_ros/localization_provider/test"
 python3 -m pytest -q "$ROOT/slam_ros/system_supervisor/test"

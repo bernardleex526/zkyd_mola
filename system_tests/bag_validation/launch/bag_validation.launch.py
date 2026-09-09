@@ -6,6 +6,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
 
 
 def _mapping_launch() -> Path:
@@ -27,9 +28,10 @@ def generate_launch_description() -> LaunchDescription:
             "autostart": "false",
             "rviz": "false",
             "mode": "validation",
-            "lidar_topic": "/LIDAR/POINTS",
+            "lidar_topic": "/zkyd_mola/points_timed",
             "imu_topic": "/IMU",
-            "lidar_type": "4",
+            "lidar_type": "2",
+            "lidar_timestamp_unit": "0",
             "ordered_lidar_topic": "/zkyd_mola/lidar_ordered",
             "lidar_reorder_window_ms": "0.0",
             "lidar_ordering_queue_depth": "100",
@@ -48,6 +50,18 @@ def generate_launch_description() -> LaunchDescription:
                     "/home/bernardx526/zkyd_mola_ws/artifacts/" "mid360-office-loop"
                 ),
             ),
+            DeclareLaunchArgument("time_field", default_value="timestamp"),
+            DeclareLaunchArgument("time_unit", default_value="s"),
+            DeclareLaunchArgument("time_reference", default_value="absolute"),
+            Node(package="sensor_bridge", executable="pointcloud_normalizer",
+                 name="pointcloud_normalizer", output="screen", parameters=[{
+                     "use_sim_time": True,
+                     "input_topic": "/LIDAR/POINTS",
+                     "output_topic": "/zkyd_mola/points_timed",
+                     "time_field": LaunchConfiguration("time_field"),
+                     "time_unit": LaunchConfiguration("time_unit"),
+                     "time_reference": LaunchConfiguration("time_reference"),
+                 }]),
             include,
         ]
     )

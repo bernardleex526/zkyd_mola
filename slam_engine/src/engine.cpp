@@ -31,9 +31,7 @@ Status annotate(Status status, const std::string& module,
   if (status.isOk()) {
     return status;
   }
-  if (status.module_instance.empty()) {
-    status.module_instance = module;
-  }
+  status.module_instance = module;
   if (status.operation.empty()) {
     status.operation = operation;
   }
@@ -156,11 +154,13 @@ Status validateSlot(const PluginInstance<Plugin>& instance) {
     return Status::error(ErrorCode::PluginNotFound, instance.name, "configure",
                          "plugin instance is missing");
   }
-  if (instance.plugin->apiVersion() != kPluginApiVersion) {
-    return Status::error(ErrorCode::PluginApiMismatch, instance.name,
-                         "configure", "plugin API version mismatch");
-  }
-  return Status::okStatus();
+  return invoke(instance.name, "apiVersion", [&instance]() {
+    if (instance.plugin->apiVersion() != kPluginApiVersion) {
+      return Status::error(ErrorCode::PluginApiMismatch, instance.name,
+                           "configure", "plugin API version mismatch");
+    }
+    return Status::okStatus();
+  });
 }
 
 template <typename Plugin>
@@ -186,6 +186,21 @@ template <typename Plugin>
 Status stopSlot(const PluginInstance<Plugin>& instance) {
   return invoke(instance.name, "stop",
                 [&instance]() { return instance.plugin->stop(); });
+}
+
+Status stopPlugins(const PluginSet& plugins, const std::string& timed_out_module,
+                   Status first_error = Status::okStatus()) {
+  const auto stop = [&](const auto& instance) {
+    if (!instance.plugin || instance.name == timed_out_module) return;
+    const auto status = stopSlot(instance);
+    if (first_error.isOk() && !status.isOk()) first_error = status;
+  };
+  stop(plugins.projection);
+  stop(plugins.global_map);
+  stop(plugins.backend);
+  stop(plugins.registration);
+  stop(plugins.loop_detector);
+  return first_error;
 }
 
 }  // namespace
@@ -226,20 +241,7 @@ Engine::~Engine() noexcept {
     stopMapWorker();
     stopBackendWorker();
     if (!runtime_->lifecycle_stopped) {
-      const std::string timed_out_module = runtime_->timed_out_module;
-      static_cast<void>(stopSlot(plugins_.projection));
-      if (timed_out_module != plugins_.global_map.name) {
-        static_cast<void>(stopSlot(plugins_.global_map));
-      }
-      if (timed_out_module != plugins_.backend.name) {
-        static_cast<void>(stopSlot(plugins_.backend));
-      }
-      if (timed_out_module != plugins_.registration.name) {
-        static_cast<void>(stopSlot(plugins_.registration));
-      }
-      if (timed_out_module != plugins_.loop_detector.name) {
-        static_cast<void>(stopSlot(plugins_.loop_detector));
-      }
+      static_cast<void>(stopPlugins(plugins_, runtime_->timed_out_module));
     }
   }
 }
@@ -1042,25 +1044,7 @@ Status Engine::deactivate() {
       }
     }
   }
-  const auto stop = [&first_error](const auto& instance) {
-    const Status status = stopSlot(instance);
-    if (first_error.isOk() && !status.isOk()) {
-      first_error = status;
-    }
-  };
-  stop(plugins_.projection);
-  if (timed_out_module != plugins_.global_map.name) {
-    stop(plugins_.global_map);
-  }
-  if (timed_out_module != plugins_.backend.name) {
-    stop(plugins_.backend);
-  }
-  if (timed_out_module != plugins_.registration.name) {
-    stop(plugins_.registration);
-  }
-  if (timed_out_module != plugins_.loop_detector.name) {
-    stop(plugins_.loop_detector);
-  }
+  first_error = stopPlugins(plugins_, timed_out_module, first_error);
   runtime_->lifecycle_stopped = true;
 
   state_ = first_error.isOk() ? EngineState::Inactive : EngineState::Error;

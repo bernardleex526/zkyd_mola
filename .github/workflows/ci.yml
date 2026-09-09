@@ -19,16 +19,23 @@ jobs:
           rosdep init 2>/dev/null || true
           rosdep update
           rosdep install --from-paths . --ignore-src -r -y --rosdistro humble
+      - name: Build
+        shell: bash
+        run: |
+          source /opt/ros/humble/setup.bash
+          colcon build --base-paths slam_core_api slam_engine slam_plugins slam_ros system_bringup system_tests --cmake-args -DCMAKE_BUILD_TYPE=Release
       - name: Static contract checks
         shell: bash
         run: |
           source /opt/ros/humble/setup.bash
+          source install/setup.bash
           python3 -m py_compile \
             slam_ros/robot_profile/robot_profile/*.py \
             slam_ros/localization_provider/localization_provider/*.py \
             slam_ros/system_supervisor/system_supervisor/*.py \
             slam_ros/provider_compat/provider_compat/*.py \
             system_bringup/launch/*.py
+          python3 -m pytest -q slam_ros/sensor_bridge/test
           python3 -m pytest -q slam_ros/robot_profile/test
           python3 -m pytest -q slam_ros/localization_provider/test
           python3 -m pytest -q slam_ros/system_supervisor/test
@@ -38,17 +45,12 @@ jobs:
             scripts/run_contract_tests.sh \
             scripts/run_performance_gate.sh \
             scripts/run_recovery_gate.sh
-      - name: Build
-        shell: bash
-        run: |
-          source /opt/ros/humble/setup.bash
-          colcon build --base-paths slam_core_api slam_engine slam_plugin_loader slam_plugins slam_ros system_bringup --cmake-args -DCMAKE_BUILD_TYPE=Release
       - name: Test
         shell: bash
         run: |
           source /opt/ros/humble/setup.bash
           source install/setup.bash
-          colcon test --event-handlers console_direct+
+          colcon test --executor sequential --event-handlers console_direct+
           colcon test-result --verbose
       - name: Contract gate
         shell: bash

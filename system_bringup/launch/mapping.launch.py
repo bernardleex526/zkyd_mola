@@ -89,6 +89,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("lidar_topic", default_value="/livox/lidar"),
         DeclareLaunchArgument("imu_topic", default_value="/livox/imu"),
         DeclareLaunchArgument("lidar_type", default_value="1"),
+        DeclareLaunchArgument("lidar_timestamp_unit", default_value="3"),
         DeclareLaunchArgument(
             "ordered_lidar_topic", default_value="/zkyd_mola/lidar_ordered"
         ),
@@ -127,6 +128,7 @@ def generate_launch_description() -> LaunchDescription:
                 ),
                 "common.imu_topic": imu_topic,
                 "preprocess.lidar_type": ParameterValue(lidar_type, value_type=int),
+                "preprocess.timestamp_unit": ParameterValue(LaunchConfiguration("lidar_timestamp_unit"), value_type=int),
             },
         ],
         output="screen",

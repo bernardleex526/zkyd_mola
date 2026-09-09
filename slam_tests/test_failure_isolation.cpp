@@ -243,3 +243,74 @@ TEST(FailureIsolation, GlobalMapDeadlinePreservesTrajectoryAndDoesNotBlock) {
       std::chrono::steady_clock::now() - started);
   EXPECT_LT(elapsed, std::chrono::milliseconds(150));
 }
+
+
+TEST(FailureIsolation, ProjectionDeadlineNeverCallsStopOnRunningPlugin) {
+  IsolationFixture fixture;
+  const auto started = std::chrono::steady_clock::now();
+  {
+    Engine engine;
+    auto config = immediateConfig();
+    config.plugin_deadline_ms = 10;
+    ASSERT_TRUE(engine.configure(config, fixture.plugins()).isOk());
+    ASSERT_TRUE(engine.activate().isOk());
+    ASSERT_TRUE(engine.feed(frame(1)).isOk());
+    ASSERT_TRUE(engine.flush().isOk());
+    fixture.backend->optimize_result =
+        Result<TrajectoryRevision>::success(trajectory(1, 1));
+    MapRevision map;
+    map.revision_id = 1;
+    fixture.global_map->rebuild_result = Result<MapRevision>::success(map);
+    fixture.projection->control.delay = std::chrono::milliseconds(200);
+    EXPECT_EQ(engine.optimizeAndRebuild().code, ErrorCode::Timeout);
+  }
+  EXPECT_EQ(fixture.projection->control.stop_calls, 0u);
+  EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::milliseconds(150));
+}
+
+TEST(FailureIsolation, DiagnosticUsesConfiguredInstanceNotImplementationLabel) {
+  IsolationFixture fixture;
+  fixture.detector->control.configure_status = Status::error(
+      ErrorCode::InternalError, "internal_class_label", "configure", "failure");
+  Engine engine;
+  auto plugins = fixture.plugins();
+  plugins.loop_detector.name = "robot_a_loop_detector";
+  const auto status = engine.configure(immediateConfig(), plugins);
+  EXPECT_EQ(status.module_instance, "robot_a_loop_detector");
+}
+
+namespace {
+class ThrowingVersionDetector : public LoopDetectorPlugin {
+ public:
+  bool unknown = false;
+  std::uint32_t apiVersion() const override {
+    if (unknown) throw 17;
+    throw std::runtime_error("version failed");
+  }
+  Status configure(const ParameterMap&) override { return Status::okStatus(); }
+  Status resetSession() override { return Status::okStatus(); }
+  Status start() override { return Status::okStatus(); }
+  Status stop() override { return Status::okStatus(); }
+  ModuleHealth health() const override { return {}; }
+  Status addFrame(const LocalMapFrame&) override { return Status::okStatus(); }
+  Result<std::vector<LoopCandidate>> detect(const LocalMapFrame&) override {
+    return Result<std::vector<LoopCandidate>>::success({});
+  }
+};
+}
+
+TEST(FailureIsolation, VersionExceptionsCannotEscapeConfigure) {
+  for (bool unknown : {false, true}) {
+    IsolationFixture fixture;
+    auto plugins = fixture.plugins();
+    auto detector = std::make_shared<ThrowingVersionDetector>();
+    detector->unknown = unknown;
+    plugins.loop_detector.plugin = detector;
+    Engine engine;
+    Status status;
+    ASSERT_NO_THROW(status = engine.configure(immediateConfig(), plugins));
+    EXPECT_EQ(status.code, ErrorCode::InternalError);
+    EXPECT_EQ(status.module_instance, "detector");
+    EXPECT_EQ(status.operation, "apiVersion");
+  }
+}

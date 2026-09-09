@@ -14,7 +14,7 @@ setup(
         ("share/" + package_name, ["package.xml"]),
         (os.path.join("share", package_name, "config"), glob("config/*.yaml")),
     ],
-    install_requires=["setuptools"],
+    tests_require=["pytest"], install_requires=["setuptools"],
     zip_safe=True,
     maintainer="zkyd",
     maintainer_email="zkyd@example.com",

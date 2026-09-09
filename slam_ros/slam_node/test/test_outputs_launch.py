@@ -13,8 +13,8 @@ import pytest
 import rclpy
 from diagnostic_msgs.msg import DiagnosticArray
 from geometry_msgs.msg import PoseWithCovarianceStamped
-from lifecycle_msgs.msg import State, TransitionEvent
-from lifecycle_msgs.srv import ChangeState
+from lifecycle_msgs.msg import State
+from lifecycle_msgs.srv import ChangeState, GetState
 from nav_msgs.msg import OccupancyGrid, Odometry, Path as PathMessage
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import PointCloud2
@@ -67,9 +67,7 @@ def _parameters(source_root: Path) -> dict:
 
 @pytest.mark.launch_test
 def generate_test_description():
-    # A fresh domain prevents Fast DDS participants from a just-finished
-    # launch test retaining the lifecycle service writer lease.
-    os.environ["ROS_DOMAIN_ID"] = str(100 + (os.getpid() % 100))
+    # CTest supplies the same reserved domain to the test and launched nodes.
     source_root = Path(os.environ["ZKYD_MOLA_SOURCE_ROOT"])
     slam_process = launch_ros.actions.LifecycleNode(
         package="slam_node",
@@ -93,14 +91,9 @@ class TestCanonicalOutputs(unittest.TestCase):
         cls.change_state = cls.node.create_client(
             ChangeState, "/slam_node/change_state"
         )
-        cls.observed_state = None
-        cls.transition_events = cls.node.create_subscription(
-            TransitionEvent,
-            "/slam_node/transition_event",
-            lambda message: setattr(cls, "observed_state", message.goal_state.id),
-            10,
-        )
+        cls.get_state = cls.node.create_client(GetState, "/slam_node/get_state")
         assert cls.change_state.wait_for_service(timeout_sec=15.0)
+        assert cls.get_state.wait_for_service(timeout_sec=15.0)
 
     @classmethod
     def tearDownClass(cls):
@@ -108,10 +101,11 @@ class TestCanonicalOutputs(unittest.TestCase):
         rclpy.shutdown()
 
     def _transition(self, transition_id: int, expected_state: int):
-        type(self).observed_state = None
         request = ChangeState.Request()
         request.transition.id = transition_id
         future = self.change_state.call_async(request)
+        state_query = None
+        actual_state = None
         deadline = time.monotonic() + 15.0
         while time.monotonic() < deadline:
             rclpy.spin_once(self.node, timeout_sec=0.05)
@@ -119,13 +113,18 @@ class TestCanonicalOutputs(unittest.TestCase):
                 self.assertIsNotNone(future.result())
                 self.assertTrue(future.result().success)
                 return
-            if self.observed_state == expected_state:
-                future.cancel()
-                return
-        self.fail(
-            f"transition {transition_id} produced neither a response nor "
-            f"state {expected_state}; last state was {self.observed_state}"
-        )
+            # Reconcile a lost response against the authoritative state, not
+            # queued transition events from an earlier lifecycle operation.
+            if state_query is None:
+                state_query = self.get_state.call_async(GetState.Request())
+            elif state_query.done():
+                self.assertIsNotNone(state_query.result())
+                actual_state = state_query.result().current_state.id
+                if actual_state == expected_state:
+                    future.cancel()
+                    return
+                state_query = None
+        self.fail(f"transition {transition_id} did not reach {expected_state}; actual state {actual_state}")
 
     def test_outputs_tf_age_and_single_authority(self):
         transition = lifecycle_msgs.msg.Transition
